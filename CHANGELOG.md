@@ -14,6 +14,7 @@ in [ROADMAP.md](ROADMAP.md).
 ### Changed
 
 - On macOS 15, Settings › Extensions says under a Manifest V3 extension whose pages need WebAssembly, Bitwarden's among them, that it won't run there: WebKit on macOS 15 refuses WebAssembly in these extensions' own pages whatever they ask, and the popup only said WebAssembly isn't supported. On macOS 26 it runs. `swift test --filter ExtensionLimitsTests`. Reported by [@Rokai-Jibe](https://github.com/Rokai-Jibe) ([#1383](https://github.com/driceroland/Search/issues/1383))
+- Settings › Browsing › Site shortcuts › Add: the empty boxes say "word" and "address with %s for the words, e.g. …" in italics, instead of a yt and a YouTube address that looked filled in. (idea 810)
 
 ### Fixed
 
