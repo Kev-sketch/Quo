@@ -761,6 +761,7 @@ struct SettingsPanel: View {
         case "sidebar.player": Switch(on: $prefs.showsPlayer)
         case "glyph": Segmented(options: Glyph.allCases.map { ($0, $0.title) }, selection: $prefs.glyph)
         case "tabs.reading": Switch(on: $prefs.showsReading)
+        case "fold.loadingLine": Switch(on: $prefs.showsLoadingLine)
         case "tabs.give": Switch(on: $prefs.tabsGive)
         case "tabs.previews": Switch(on: $prefs.tabPreviews)
         case "bookmarks.bar": Switch(on: $prefs.bookmarksBar)
