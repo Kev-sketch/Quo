@@ -11,6 +11,10 @@ in [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+### Changed
+
+- On macOS 15, Settings › Extensions says under a Manifest V3 extension whose pages need WebAssembly, Bitwarden's among them, that it won't run there: WebKit on macOS 15 refuses WebAssembly in these extensions' own pages whatever they ask, and the popup only said WebAssembly isn't supported. On macOS 26 it runs. `swift test --filter ExtensionLimitsTests`. Reported by [@Rokai-Jibe](https://github.com/Rokai-Jibe) ([#1383](https://github.com/driceroland/Search/issues/1383))
+
 ### Fixed
 
 - Search no longer asks to save a password nobody typed. A logged-in dashboard's list asked "Save the password for 40" after a click: its page size was taken for the name and a key the page showed masked for the password. A password is offered only once something was typed or filled into its box, and the name only comes from a box that could hold one: not a list's picker, a page size or a search, and with no form around the password, only a box that says it takes a name. `python3 Tests/password_false_offer.py`
