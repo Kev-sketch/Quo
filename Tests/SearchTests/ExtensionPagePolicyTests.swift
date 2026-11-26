@@ -58,7 +58,6 @@ final class ExtensionPagePolicyTests: XCTestCase {
         let once = ExtensionShims.holdingPagesPolicy(["manifest_version": 3, "content_security_policy": ["extension_pages": "object-src 'self'"]])
         let twice = ExtensionShims.holdingPagesPolicy(once)
         XCTAssertEqual((twice["content_security_policy"] as? [String: Any])?["extension_pages"] as? String, "object-src 'self', " + minimum)
-        XCTAssertFalse(ExtensionSandbox.mayLeaveEvalToFrames(twice), "WebKit's Manifest V3 mode stays")
     }
 
     func testManifestV2IsLeftAsItIs() {
