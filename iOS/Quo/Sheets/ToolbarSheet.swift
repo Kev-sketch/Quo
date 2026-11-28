@@ -10,7 +10,10 @@ struct ToolbarPanel: View {
     @ObservedObject private var sync = MacSync.shared
     @ObservedObject private var downloads = Downloads.shared
     /// Display options, open or closed as you last left them; closed at first.
-    @AppStorage("toolbar.displayOpen") private var displayOpen = false
+    @AppStorage("toolbar.displayOpen") private var displayRemembered = false
+    /// The same, held here: a change to stored settings reaches the view
+    /// without the animation it was made in, so the box would snap open.
+    @State private var displayOpen = UserDefaults.standard.bool(forKey: "toolbar.displayOpen")
     @State private var copied = false
 
     private func dismiss() { browser.panel = .none }
@@ -28,12 +31,13 @@ struct ToolbarPanel: View {
                     Row(symbol: "gearshape", title: "Site settings", chevron: true)
                 }
                 .buttonStyle(RowButton())
-                .background(Q.tile, in: RoundedRectangle(cornerRadius: Q.radiusLG, style: .continuous))
+                .background(Q.glass, in: RoundedRectangle(cornerRadius: Q.radiusLG, style: .continuous))
                 .accessibilityIdentifier("toolbar.site")
                 blocked
             }
             .padding(.horizontal, 16)
-            .padding(.top, 10)
+            // As much room above the address as beside it.
+            .padding(.top, 16)
             .padding(.bottom, 16)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -53,7 +57,7 @@ struct ToolbarPanel: View {
                         Image(systemName: "lock.open").font(.system(size: 11, weight: .semibold)).foregroundStyle(Q.caution)
                     }
                     Text(Address.shown(tab.url))
-                        .font(Q.bodyEmphasis)
+                        .font(Q.row)
                         .foregroundStyle(Q.ink)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -72,8 +76,8 @@ struct ToolbarPanel: View {
         }
         .padding(.horizontal, 6)
         .frame(height: 54)
-        .background(Q.tile, in: Capsule())
-        .overlay(Capsule().strokeBorder(Q.hairline))
+        .background(Q.glass, in: Capsule())
+        .overlay(Capsule().strokeBorder(Q.glassEdge))
     }
 
     private func small(_ symbol: String, enabled: Bool, label: String, action: @escaping () -> Void) -> some View {
@@ -130,11 +134,17 @@ struct ToolbarPanel: View {
 
     private var display: some View {
         VStack(spacing: 0) {
-            Button { withAnimation(Q.snap) { displayOpen.toggle() } } label: {
+            // On the very spring the sheet itself rises and settles on
+            // (Motion.spring, 0.3, no bounce), so the rows and the sheet's
+            // edge move as one.
+            Button {
+                withAnimation(.spring(duration: 0.3, bounce: 0)) { displayOpen.toggle() }
+                displayRemembered = displayOpen
+            } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "textformat.size").font(.system(size: 16, weight: .medium)).foregroundStyle(Q.muted)
-                        .frame(width: 24)
-                    Text("Display options").font(Q.body).foregroundStyle(Q.ink)
+                    Image(systemName: "textformat.size").font(.system(size: 19, weight: .regular)).foregroundStyle(Q.ink)
+                        .frame(width: 28)
+                    Text("Display options").font(Q.row).foregroundStyle(Q.ink)
                     Spacer()
                     Image(systemName: "chevron.down")
                         .font(.system(size: 13, weight: .semibold))
@@ -142,13 +152,14 @@ struct ToolbarPanel: View {
                         .rotationEffect(.degrees(displayOpen ? 0 : -90))
                 }
                 .padding(.horizontal, 16)
-                .frame(height: 50)
+                .frame(height: 54)
                 .contentShape(Rectangle())
             }
             .buttonStyle(RowButton())
             .accessibilityIdentifier("toolbar.display")
 
             if displayOpen {
+                VStack(spacing: 0) {
                 Divider().overlay(Q.hairline).padding(.leading, 52)
                 Button {
                     dismiss()
@@ -178,9 +189,15 @@ struct ToolbarPanel: View {
                 }
                 .buttonStyle(RowButton())
                 .accessibilityIdentifier("toolbar.desktop")
+                }
+                // The rows come out from under the header, fading in as they
+                // slide down; going, they fade as the box closes over them.
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: -14)),
+                    removal: .opacity.animation(.easeOut(duration: 0.12))))
             }
         }
-        .background(Q.tile, in: RoundedRectangle(cornerRadius: Q.radiusLG, style: .continuous))
+        .background(Q.glass, in: RoundedRectangle(cornerRadius: Q.radiusLG, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: Q.radiusLG, style: .continuous))
     }
 
@@ -199,7 +216,7 @@ struct ToolbarPanel: View {
                     handOnRow(row)
                 }
             }
-            .background(Q.tile, in: RoundedRectangle(cornerRadius: Q.radiusLG, style: .continuous))
+            .background(Q.glass, in: RoundedRectangle(cornerRadius: Q.radiusLG, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: Q.radiusLG, style: .continuous))
         }
     }
@@ -285,15 +302,15 @@ struct ToolbarPanel: View {
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(headline)
-                    .font(Q.bodyEmphasis)
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(Q.ink)
                 Text(tab.bare ? "Tap to block again" : "Problems? Tap to restore the original page")
-                    .font(Q.footnote)
+                    .font(Q.body)
                     .foregroundStyle(Q.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            .background(Q.tile, in: RoundedRectangle(cornerRadius: Q.radiusLG, style: .continuous))
+            .background(Q.glass, in: RoundedRectangle(cornerRadius: Q.radiusLG, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .accessibilityIdentifier("toolbar.blocked")
@@ -306,8 +323,8 @@ private struct ZoomRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "textformat.size.larger").font(.system(size: 16, weight: .medium)).foregroundStyle(Q.muted).frame(width: 24)
-            Text("Page zoom").font(Q.body).foregroundStyle(Q.ink)
+            Image(systemName: "textformat.size.larger").font(.system(size: 19, weight: .regular)).foregroundStyle(Q.ink).frame(width: 28)
+            Text("Page zoom").font(Q.row).foregroundStyle(Q.ink)
             Spacer()
             Text("\(Int((zoom * 100).rounded()))%")
                 .font(Q.footnote.monospacedDigit())
@@ -324,10 +341,10 @@ private struct ZoomRow: View {
             }
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(Q.ink)
-            .background(Q.wash, in: RoundedRectangle(cornerRadius: Q.radiusSM, style: .continuous))
+            .background(Q.glass, in: RoundedRectangle(cornerRadius: Q.radiusSM, style: .continuous))
         }
         .padding(.horizontal, 16)
-        .frame(height: 50)
+        .frame(height: 54)
         .onAppear { zoom = tab.zoom }
     }
 
@@ -349,10 +366,10 @@ struct Row: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Q.muted)
-                .frame(width: 24)
-            Text(title).font(Q.body).foregroundStyle(Q.ink).lineLimit(1).truncationMode(.middle)
+                .font(.system(size: 19, weight: .regular))
+                .foregroundStyle(Q.ink)
+                .frame(width: 28)
+            Text(title).font(Q.row).foregroundStyle(Q.ink).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
             if let note { Text(note).font(Q.body).foregroundStyle(Q.muted) }
             if chevron {
@@ -360,7 +377,7 @@ struct Row: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(height: 50)
+        .frame(height: 54)
         .contentShape(Rectangle())
     }
 }
@@ -419,14 +436,14 @@ struct TileFace: View {
                 .frame(height: 30)
                 .contentTransition(.symbolEffect(.replace))
             Text(title)
-                .font(Q.footnote.weight(.medium))
+                .font(Q.row)
                 .foregroundStyle(Q.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 96)
-        .background(Q.tile, in: RoundedRectangle(cornerRadius: Q.radiusXL, style: .continuous))
+        .background(Q.glass, in: RoundedRectangle(cornerRadius: Q.radiusXL, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: Q.radiusXL, style: .continuous))
     }
 }

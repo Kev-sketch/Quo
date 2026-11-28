@@ -141,6 +141,12 @@ final class Browser: ObservableObject {
     }
 
     func showSwitcher() {
+        // A picture taken since the page last moved: straight in. Else a
+        // new one first, so the page shrinks into a card that matches it.
+        if tabs.current?.pictureIsFresh ?? true {
+            panel = .switcher
+            return
+        }
         Task {
             await tabs.current?.snapshot()
             panel = .switcher

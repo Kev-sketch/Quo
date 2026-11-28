@@ -36,6 +36,7 @@ enum Motion {
 
     static func spring(_ duration: TimeInterval = 0.3, bounce: CGFloat = 0, velocity: CGFloat = 0,
                        _ changes: @escaping () -> Void, done: ((Bool) -> Void)? = nil) {
+        FrameBoost.shared.hold(for: (reduced ? 0.2 : duration) + 0.15)
         if reduced {
             UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut],
                            animations: changes, completion: done)
@@ -76,7 +77,7 @@ final class BrowserController: UIViewController, UIGestureRecognizerDelegate {
     private var switcher: UIHostingController<TabSwitcher>?
     /// The bar, and the sheets it grows into.
     private let chrome = UIView()
-    private let ground = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+    private let ground = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
     private let tint = UIView()
     private var content: UIHostingController<ChromeContent>!
     private var spaces: UIHostingController<SpacesSheet>?
@@ -93,6 +94,15 @@ final class BrowserController: UIViewController, UIGestureRecognizerDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         browser.screen = self
+        // The switcher laid out once, off screen, a moment after launch:
+        // the first time it opens is then as quick as the rest, not slowed
+        // by everything SwiftUI sets up the first time it draws a deck.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.switcher == nil else { return }
+            let host = UIHostingController(rootView: TabSwitcher(browser: self.browser,
+                                                                 warming: self.tabs.all.suffix(4).map(\.id)))
+            _ = host.sizeThatFits(in: self.view.bounds.size)
+        }
 
         backdrop.backgroundColor = .black
         backdrop.alpha = 0
@@ -407,7 +417,7 @@ final class BrowserController: UIViewController, UIGestureRecognizerDelegate {
         }
         let g = grown
         ground.layer.cornerRadius = 28 * g
-        tint.alpha = browser.searchIncognito && (mode == .search || state.drawing) ? 1 : 0.55 * g
+        tint.alpha = browser.searchIncognito && (mode == .search || state.drawing) ? 1 : barVeil + (veil - barVeil) * g
         dim.backgroundColor = UIColor.black.withAlphaComponent(0.14 * toolbarOpen)
         dim.isUserInteractionEnabled = browser.panel.isSheet
         let hidden = browser.chromeHidden || (browser.barCollapsed && mode == .bar && tabs.current != nil && pull == nil)
@@ -446,7 +456,7 @@ final class BrowserController: UIViewController, UIGestureRecognizerDelegate {
         if content.view.frame != inside { content.view.frame = inside }
         let g = grown
         ground.layer.cornerRadius = 28 * g
-        tint.alpha = browser.searchIncognito && mode == .search ? 1 : 0.55 * g
+        tint.alpha = browser.searchIncognito && mode == .search ? 1 : (mode == .bar ? 0 : veil * g)
         dim.backgroundColor = UIColor.black.withAlphaComponent(0.14 * toolbarOpen)
         dim.isUserInteractionEnabled = browser.panel.isSheet
         // Out of the way sideways while the switcher has the screen; a page
@@ -455,6 +465,14 @@ final class BrowserController: UIViewController, UIGestureRecognizerDelegate {
         chrome.transform = browser.chromeHidden ? CGAffineTransform(translationX: away, y: 0) : .identity
         chrome.isUserInteractionEnabled = !browser.chromeHidden
     }
+
+    /// How much of the sheet's own colour lies over the frosted glass once
+    /// the bar has grown into a sheet: enough that its words read on any
+    /// page, light or dark, with the page still showing through.
+    private var veil: CGFloat { traitCollection.userInterfaceStyle == .dark ? 0.62 : 0.6 }
+    /// The same over the bar itself: less, but enough that its buttons stay
+    /// clear over a page of the opposite shade (white ones on a white page).
+    private var barVeil: CGFloat { traitCollection.userInterfaceStyle == .dark ? 0.45 : 0.35 }
 
     private func paintGround() {
         let traits = traitCollection
@@ -524,6 +542,7 @@ final class BrowserController: UIViewController, UIGestureRecognizerDelegate {
     /// The page scrolled the bar away, or back.
     func barCollapsedChanged() {
         guard hop == nil, pull == nil else { return }
+        FrameBoost.shared.hold(for: 0.35)
         UIView.animate(withDuration: browser.barCollapsed ? 0.16 : 0.2, delay: 0,
                        options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) { self.layoutChrome() }
     }
@@ -977,6 +996,8 @@ final class BrowserController: UIViewController, UIGestureRecognizerDelegate {
 
     private func showSwitcher() {
         guard switcher == nil else { return }
+        // Full rate the whole time it's up: it's all SwiftUI motion.
+        FrameBoost.shared.begin()
         let host = UIHostingController(rootView: TabSwitcher(browser: browser))
         host.view.backgroundColor = .clear
         addChild(host)
@@ -988,12 +1009,27 @@ final class BrowserController: UIViewController, UIGestureRecognizerDelegate {
 
     private func hideSwitcher() {
         guard let host = switcher else { return }
+        FrameBoost.shared.end()
+        FrameBoost.shared.hold(for: 0.4)
         // The chosen tab's page in front before the switcher goes from over it.
         syncPages()
-        host.willMove(toParent: nil)
-        host.view.removeFromSuperview()
-        host.removeFromParent()
         switcher = nil
+        let remove = {
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+        }
+        // Off to a new search: the deck fades over the page while the
+        // search comes up, rather than vanishing in one frame.
+        if case .search = browser.panel {
+            host.view.isUserInteractionEnabled = false
+            FrameBoost.shared.hold(for: 0.5)
+            UIView.animate(withDuration: 0.3, delay: 0.04, options: [.curveEaseOut, .beginFromCurrentState]) {
+                host.view.alpha = 0
+            } completion: { _ in remove() }
+        } else {
+            remove()
+        }
     }
 
     /// Your Mac's spaces rising over everything, the page stepping back

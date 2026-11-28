@@ -50,6 +50,15 @@ final class Tab: ObservableObject, Identifiable {
     /// Told when the page scrolls, for the bottom bar.
     var onScroll: ((CGFloat, Bool) -> Void)?
     var lastOffset: CGFloat = 0
+    /// When the picture was last taken, and whether the page has moved
+    /// since: a recent one the page still matches lets the tab switcher
+    /// open at once, without waiting for a new one.
+    private var pictureTaken: CFTimeInterval = 0
+    private var movedSincePicture = true
+    private var idlePicture: DispatchWorkItem?
+    var pictureIsFresh: Bool {
+        !movedSincePicture && CACurrentMediaTime() - pictureTaken < 20
+    }
 
     init(id: UUID = UUID(), url: URL?, title: String = "", incognito: Bool = false, lastActive: Date = Date()) {
         self.id = id
@@ -121,6 +130,7 @@ final class Tab: ObservableObject, Identifiable {
                 guard let self, let url = web.url else { return }
                 if Sites.key(url.host()) != Sites.key(self.url?.host()) { self.bare = false; self.blocked = 0 }
                 self.url = url
+                self.pageMoved()
                 if !self.incognito { Tabs.shared.saveSoon() }
             } },
             web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated { self?.progress = web.estimatedProgress } },
@@ -135,6 +145,7 @@ final class Tab: ObservableObject, Identifiable {
                 let delta = y - self.lastOffset
                 self.lastOffset = y
                 self.onScroll?(delta, scroll.isTracking || scroll.isDecelerating)
+                self.pageMoved()
             } },
         ]
     }
@@ -185,8 +196,10 @@ final class Tab: ObservableObject, Identifiable {
         // and a half pixels a point, sharp on a card, a quarter of the
         // memory of a full-size picture and quick to put on screen.
         config.snapshotWidth = NSNumber(value: Double(min(web.bounds.width, 430) / 2))
+        movedSincePicture = false
         if let image = try? await web.takeSnapshot(configuration: config) {
             thumbnail = image
+            if !movedSincePicture { pictureTaken = CACurrentMediaTime() }
             guard !incognito else { return }
             // Kept for next time, encoded and written off the main thread:
             // a JPEG takes long enough to cost the screen several frames.
@@ -224,6 +237,34 @@ final class Tab: ObservableObject, Identifiable {
         }
     }
     private var loadingThumbnail = false
+
+    /// Whether a view is really showing: in a window, with nothing above it
+    /// hidden or faded out. A picture taken of one that isn't comes out blank.
+    private static func inSight(_ view: UIView) -> Bool {
+        guard view.window != nil else { return false }
+        var at: UIView? = view
+        while let v = at {
+            if v.isHidden || v.alpha < 0.01 { return false }
+            at = v.superview
+        }
+        return true
+    }
+
+    /// The page scrolled or went somewhere: its picture is out of date, and
+    /// a new one is taken once it's been still for a moment, while nothing
+    /// is moving, so it's ready when the switcher opens.
+    private func pageMoved() {
+        movedSincePicture = true
+        idlePicture?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, Tabs.shared.current === self, Browser.shared.panel == .none,
+                  let web = self.web, !web.scrollView.isTracking, !web.scrollView.isDecelerating,
+                  !self.loading, self.hasDrawn, Tab.inSight(web) else { return }
+            Task { await self.snapshot() }
+        }
+        idlePicture = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+    }
 
     /// Whether the page has something to show yet: a tab not opened since
     /// Quo started has to load first.

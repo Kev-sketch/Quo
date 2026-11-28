@@ -38,6 +38,11 @@ struct TabSwitcher: View {
     /// (inside, it reads as nothing), so it follows the window as it changes.
     @State private var windowInsets = EdgeInsets()
 
+    init(browser: Browser, warming order: [UUID] = []) {
+        self.browser = browser
+        _order = State(initialValue: order)
+    }
+
     /// How long things take: about a quarter of a second, no bounce.
     static let move = Animation.spring(response: 0.3, dampingFraction: 0.9)
     static let snap = Animation.spring(response: 0.32, dampingFraction: 0.88)
@@ -51,7 +56,7 @@ struct TabSwitcher: View {
             ZStack(alignment: .topLeading) {
                 // Dark until the chosen card covers the screen.
                 backdrop
-                    .opacity(phase == .arriving ? 0 : 1)
+                    .opacity(phase == .arriving || phase == .leaving(nil) ? 0 : 1)
 
                 if cards.isEmpty {
                     empty.frame(width: g.W, height: g.H)
@@ -425,7 +430,12 @@ struct TabSwitcher: View {
         HStack {
             footCircle("desktopcomputer", label: "Your Mac\u{2019}s spaces", id: "switcher.spaces") { browser.spacesOpen = true }
             Spacer()
-            Button { browser.newSearch() } label: {
+            Button {
+                // The cards fall back into the tab button and the deck
+                // fades as the search comes up, not cut away at once.
+                withAnimation(Self.move) { phase = .leaving(nil) }
+                browser.newSearch()
+            } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(.white)
