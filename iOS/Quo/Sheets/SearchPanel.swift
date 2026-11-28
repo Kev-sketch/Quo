@@ -11,6 +11,16 @@ struct SearchPanel: View {
         nonmutating set { browser.searchIncognito = newValue }
     }
     @State private var text = ""
+    /// What you typed yourself, without the site filled in after it.
+    @State private var typedText = ""
+    /// The rest of a site's name after what you typed, shown selected in
+    /// the field: typing on replaces it, Backspace puts it away (and nothing
+    /// you typed), Go or a tap on it takes it.
+    @State private var ghost: String?
+    /// Set while the field is given back the letter a Backspace took when
+    /// it was only meant to put the faint part away.
+    @State private var restoring = false
+    private var completed: String? { ghost.map { typedText + $0 } }
     @State private var engineWords: [String] = []
     @State private var asking: Task<Void, Never>?
     @FocusState private var focused: Bool
@@ -39,7 +49,8 @@ struct SearchPanel: View {
             } else {
                 field
                     .padding(.horizontal, 14)
-                    .padding(.top, 10)
+                    // As much room above the field as beside it.
+                    .padding(.top, 14)
                     .padding(.bottom, 6)
             }
             content
@@ -47,20 +58,21 @@ struct SearchPanel: View {
         }
         .environment(\.colorScheme, incognito ? .dark : colorScheme)
         .onAppear {
+            typedText = prefill ?? ""
             text = prefill ?? ""
             if drawnRow == nil { focusSoon() }
         }
         // Drawn up and let go: now the keyboard.
         .onChange(of: drawnRow == nil) { _, settled in if settled { focusSoon() } }
         .onDisappear { dictation.stop() }
-        .onChange(of: text) { _, new in askEngine(new) }
+        .onChange(of: text) { _, new in textChanged(new) }
         .onChange(of: dictation.words) { _, words in if !words.isEmpty { text = words } }
     }
 
     @Environment(\.colorScheme) private var colorScheme
 
-    /// Five suggestions' room, always.
-    static let listHeight: CGFloat = 5 * 48 + 8
+    /// Four suggestions' room, always.
+    static let listHeight: CGFloat = 4 * 52 + 8
 
     /// The keyboard comes up in the same moment the sheet starts to move,
     /// so the two travel together; a moment later, the keyboard starts
@@ -85,7 +97,7 @@ struct SearchPanel: View {
     private var field: some View {
         HStack(spacing: 10) {
             TextField(incognito ? "Search privately" : "Search or type an address", text: $text)
-                .font(.system(size: 17))
+                .font(.system(size: 19))
                 .foregroundStyle(Q.ink)
                 .focused($focused)
                 .textInputAutocapitalization(.never)
@@ -94,11 +106,14 @@ struct SearchPanel: View {
                 .submitLabel(.go)
                 // The field hands over its last keystroke a moment after
                 // Return when typed quickly: the words are read a turn later.
-                .onSubmit { DispatchQueue.main.async { submit(text) } }
+                .onSubmit { DispatchQueue.main.async { submit(completed ?? text) } }
+                // No caret blinking in front of the selected part, as in Safari.
+                .tint(ghost == nil ? Q.ink : .clear)
                 .accessibilityIdentifier("search.field")
+                .overlay(alignment: .leading) { ghostText }
 
             if !text.isEmpty {
-                Button { text = "" } label: {
+                Button { typedText = ""; ghost = nil; text = "" } label: {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(Q.faint)
                 }
                 .accessibilityLabel("Clear")
@@ -133,8 +148,8 @@ struct SearchPanel: View {
         .frame(height: 54)
         .background {
             // The bar's + capsule, stretched into the field.
-            Capsule().fill(Q.tile)
-                .overlay(Capsule().strokeBorder(Q.hairline))
+            Capsule().fill(Q.glass)
+                .overlay(Capsule().strokeBorder(Q.glassEdge))
                 .matchedGeometryEffect(id: "plus", in: morph)
         }
     }
@@ -154,7 +169,7 @@ struct SearchPanel: View {
             // sheet under your thumb.
             // Five at most, and no scrolling, as in Arc Search: a finger on
             // the list moves the sheet, never a list inside it.
-            let rows = Array(suggestions.prefix(5))
+            let rows = Array(suggestions.prefix(4))
             VStack(spacing: 0) {
                 ForEach(rows) { row in
                     Button { choose(row) } label: { SuggestionRow(row: row) }
@@ -184,7 +199,7 @@ struct SearchPanel: View {
     }
 
     private var suggestions: [Suggestion] {
-        let typed = text.trimmingCharacters(in: .whitespaces)
+        let typed = typedText.trimmingCharacters(in: .whitespaces)
         var rows: [Suggestion] = []
         var seen = Set<String>()
         func add(_ row: Suggestion, key: String) {
@@ -226,7 +241,10 @@ struct SearchPanel: View {
                 if rows.count >= 6 { break }
             }
         }
-        if let url = Address.url(typed) {
+        if let full = completed, let url = Address.url(full) {
+            // The site filled in, first: what Go opens.
+            rows.insert(Suggestion(id: "go", kind: .page(url), title: Address.shown(url), note: "Open", host: url.host()), at: 0)
+        } else if let url = Address.url(typed) {
             rows.insert(Suggestion(id: "go", kind: .page(url), title: typed, note: "Open", host: url.host()), at: 0)
         } else if let site = Routing.site(for: typed) {
             // A site's name: the site, first (Routing).
@@ -255,6 +273,94 @@ struct SearchPanel: View {
             if let url = mark.url { return [(mark.title, url)] }
             return flatten(mark.children ?? [])
         }
+    }
+
+    // MARK: - filling in a site
+
+    /// The rest of the site's name, just after the typed letters, as if selected.
+    @ViewBuilder private var ghostText: some View {
+        if let ghost, typedText.count < 40 {
+            HStack(spacing: 0) {
+                Text(typedText).hidden()
+                // Drawn as Safari and Arc show a filled-in address: the
+                // rest of it selected, in the field's own ink on the blue of
+                // a selection.
+                Text(ghost)
+                    .foregroundStyle(Q.ink)
+                    .background(Color(uiColor: .systemBlue).opacity(0.3))
+                    .onTapGesture { take() }
+            }
+            .font(.system(size: 19))
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// The faint part taken: it's in the field as typed.
+    private func take() {
+        guard let full = completed else { return }
+        ghost = nil
+        restoring = true
+        typedText = full
+        text = full
+    }
+
+    /// The field changed. Typing on to the end shows the rest of the site
+    /// you most likely mean, as if selected; a Backspace while it shows puts it away
+    /// and gives the letter back; anything else leaves what you typed alone.
+    private func textChanged(_ new: String) {
+        if restoring {
+            restoring = false
+            typedText = new
+            return
+        }
+        let old = typedText
+        if ghost != nil, new.count == old.count - 1, old.hasPrefix(new) {
+            ghost = nil
+            restoring = true
+            text = old
+            return
+        }
+        typedText = new
+        let onwards = new.count > old.count && new.lowercased().hasPrefix(old.lowercased())
+        if onwards, let site = Self.site(completing: new, incognito: incognito) {
+            ghost = String(site.dropFirst(new.count))
+        } else {
+            ghost = nil
+        }
+        askEngine(new)
+    }
+
+    /// The site whose name starts with what's typed, the one you go to
+    /// most: from your history (visits counted per site), your pins and
+    /// bookmarks, and your open tabs. Only while it looks like the start of
+    /// a site's name: no spaces, no path yet.
+    static func site(completing typed: String, incognito: Bool) -> String? {
+        let lower = typed.lowercased()
+        guard !lower.isEmpty, !lower.contains(" "), !lower.contains("/"), !lower.contains(":") else { return nil }
+        let www = lower.hasPrefix("www.")
+        var weight: [String: Double] = [:]
+        func add(_ url: URL?, _ amount: Double) {
+            guard var host = url?.host()?.lowercased(), !host.isEmpty else { return }
+            if host.hasPrefix("www.") { host.removeFirst(4) }
+            weight[host, default: 0] += amount
+        }
+        if !incognito {
+            for visit in History.shared.visits { add(URL(string: visit.url), Double(visit.count)) }
+        }
+        let sync = MacSync.shared
+        for pin in sync.pins(in: sync.currentSpaceID) { add(URL(string: pin.home), 20) }
+        for (_, home) in flatten(sync.bookmarks) { add(URL(string: home), 5) }
+        for tab in Tabs.shared.all where !tab.incognito { add(tab.url, 3) }
+        let best = weight
+            .compactMap { host, w -> (String, Double)? in
+                let name = www ? "www." + host : host
+                return name.hasPrefix(lower) && name.count > lower.count ? (name, w) : nil
+            }
+            // The most visited; on a tie, the shorter name.
+            .max { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0.count > $1.0.count }
+        return best?.0
     }
 
     // MARK: - choosing
@@ -308,14 +414,14 @@ private struct SuggestionRow: View {
         HStack(spacing: 12) {
             Group {
                 if case .search = row.kind {
-                    Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(Q.muted)
-                        .frame(width: 22, height: 22)
+                    Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .medium)).foregroundStyle(Q.ink)
+                        .frame(width: 24, height: 24)
                 } else {
-                    SiteMark(host: row.host, size: 22)
+                    SiteMark(host: row.host, size: 24)
                 }
             }
             Text(row.title)
-                .font(Q.body)
+                .font(Q.row)
                 .foregroundStyle(Q.ink)
                 .lineLimit(1)
             Spacer(minLength: 8)
@@ -328,7 +434,7 @@ private struct SuggestionRow: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 48)
+        .frame(height: 52)
         .contentShape(Rectangle())
     }
 }

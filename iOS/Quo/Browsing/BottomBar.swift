@@ -98,8 +98,8 @@ struct ChromeContent: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(Q.ink)
                     .frame(width: 46, height: 46)
-                    .background(Q.tile, in: Circle())
-                    .overlay(Circle().strokeBorder(Q.hairline))
+                    .background(Q.glass, in: Circle())
+                    .overlay(Circle().strokeBorder(Q.glassEdge))
                     .padding(.vertical, 4)
                     .contentShape(Rectangle())
             }
@@ -113,8 +113,8 @@ struct ChromeContent: View {
                     .foregroundStyle(Q.ink)
                     .frame(width: 46, height: 72)
                     .background {
-                        Capsule().fill(Q.tile)
-                            .overlay(Capsule().strokeBorder(Q.hairline))
+                        Capsule().fill(Q.glass)
+                            .overlay(Capsule().strokeBorder(Q.glassEdge))
                             .matchedGeometryEffect(id: "plus", in: morph)
                     }
             }
@@ -163,8 +163,8 @@ struct ChromeContent: View {
                     .frame(width: 84, height: 46)
                     .background {
                         // The capsule that stretches into the search field.
-                        Capsule().fill(Q.tile)
-                            .overlay(Capsule().strokeBorder(Q.hairline))
+                        Capsule().fill(Q.glass)
+                            .overlay(Capsule().strokeBorder(Q.glassEdge))
                             .matchedGeometryEffect(id: "plus", in: morph)
                     }
             }
@@ -180,8 +180,8 @@ struct ChromeContent: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(Q.ink)
                     .frame(width: 46, height: 46)
-                    .background(Q.tile, in: Circle())
-                    .overlay(Circle().strokeBorder(Q.hairline))
+                    .background(Q.glass, in: Circle())
+                    .overlay(Circle().strokeBorder(Q.glassEdge))
                     // As easy to hit as the tab button, and the + stays centred.
                     .padding(.horizontal, 12)
                     .contentShape(Rectangle())
@@ -207,8 +207,8 @@ private struct TabStack: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Q.tile)
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Q.hairline))
+                .fill(Q.glass)
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Q.glassEdge))
                 .frame(width: 30, height: 40)
                 .rotationEffect(.degrees(-10))
                 .offset(x: -5, y: 2)
@@ -216,7 +216,7 @@ private struct TabStack: View {
             card
                 .frame(width: 30, height: 40)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Q.hairline))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Q.glassEdge))
                 .rotationEffect(.degrees(6))
                 .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
                 .opacity(hidingFront ? 0 : 1)

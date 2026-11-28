@@ -30,6 +30,15 @@ enum Q {
     static let sheet = pair(0xFFFFFF, 0x222222)
     /// A tile or a grouped row on a sheet.
     static let tile = pair(0xF2F2F2, 0x2D2D2D)
+    /// A tile on the bar and the sheets it grows into, which are frosted
+    /// glass: a light veil of ink, so the blur behind still shows through.
+    static let glass = Color(UIColor {
+        $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.06)
+    })
+    /// The edge of a glass tile: barely there, so it reads on any page colour.
+    static let glassEdge = Color(UIColor {
+        $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.1) : UIColor(white: 0, alpha: 0.07)
+    })
 
     /// The six space colours, as the Mac's.
     static let spaceColours: [Color] = [
@@ -56,6 +65,8 @@ enum Q {
     static let bodyEmphasis = Font.subheadline.weight(.medium)
     static let callout = Font.headline
     static let title = Font.title3.weight(.semibold)
+    /// A row on the bar's sheets: a size up and medium, as Arc Search's.
+    static let row = Font.body.weight(.medium)
 
     // MARK: shape
 

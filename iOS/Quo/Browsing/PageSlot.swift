@@ -37,6 +37,11 @@ final class PageSlot: UIView {
     /// Room the bar takes at the page's foot: none while it's a rail down
     /// the side instead.
     var barRoom: CGFloat = 64 { didSet { if barRoom != oldValue { setNeedsLayout() } } }
+    /// Whether the bar is over the page's foot right now, or scrolled away.
+    /// The page is told, as Safari tells it: what's under the bar counts as
+    /// covered, so a page's bottom bar, cookie notice or 100dvh section sits
+    /// above Quo's bar, and moves down into its room when it goes.
+    var barShown = true { didSet { if barShown != oldValue { fitViewport() } } }
 
     init(tab: Tab) {
         self.tab = tab
@@ -226,10 +231,32 @@ final class PageSlot: UIView {
             scroll.contentInset.bottom = bottom
             scroll.verticalScrollIndicatorInsets.bottom = bottom
         }
+        fitViewport()
         cover.frame = page
         failure?.view.frame = page
         refresh.top = strip
         layoutLine()
+    }
+
+    /// The page's viewport, as CSS sees it: the small one (svh) above the
+    /// bar, the large one (lvh) with it gone, and the dynamic one (dvh, and
+    /// where fixed elements sit) following the bar as it comes and goes.
+    private func fitViewport() {
+        guard let web else { return }
+        let home = window?.safeAreaInsets.bottom ?? safeAreaInsets.bottom
+        let full = barRoom + home
+        if full > home, web.minimumViewportInset.bottom != home || web.maximumViewportInset.bottom != full {
+            web.setMinimumViewportInset(UIEdgeInsets(top: 0, left: 0, bottom: home, right: 0),
+                                        maximumViewportInset: UIEdgeInsets(top: 0, left: 0, bottom: full, right: 0))
+        }
+        if #available(iOS 26, *) {
+            let covered = barShown ? full : home
+            if web.obscuredContentInsets.bottom != covered {
+                UIView.performWithoutAnimation {
+                    web.obscuredContentInsets = UIEdgeInsets(top: 0, left: 0, bottom: covered, right: 0)
+                }
+            }
+        }
     }
 
     private func layoutLine() {

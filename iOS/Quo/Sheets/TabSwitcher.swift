@@ -38,6 +38,11 @@ struct TabSwitcher: View {
     /// (inside, it reads as nothing), so it follows the window as it changes.
     @State private var windowInsets = EdgeInsets()
 
+    init(browser: Browser, warming order: [UUID] = []) {
+        self.browser = browser
+        _order = State(initialValue: order)
+    }
+
     /// How long things take: about a quarter of a second, no bounce.
     static let move = Animation.spring(response: 0.3, dampingFraction: 0.9)
     static let snap = Animation.spring(response: 0.32, dampingFraction: 0.88)
@@ -51,13 +56,17 @@ struct TabSwitcher: View {
             ZStack(alignment: .topLeading) {
                 // Dark until the chosen card covers the screen.
                 backdrop
-                    .opacity(phase == .arriving ? 0 : 1)
+                    .opacity(phase == .arriving || phase == .leaving(nil) ? 0 : 1)
 
                 if cards.isEmpty {
                     empty.frame(width: g.W, height: g.H)
                 }
 
-                ForEach(Array(cards.enumerated()), id: \.element.id) { index, tab in
+                // Only the cards that can be seen: off the right edge, or
+                // tucked out of sight on the left, they aren't drawn at all,
+                // so the deck moves as smoothly with forty tabs as with four.
+                ForEach(Array(cards.enumerated()).filter { inSight($0.element, index: $0.offset, g: g) },
+                        id: \.element.id) { index, tab in
                     card(tab, index: index, count: cards.count, g: g)
                 }
 
@@ -76,6 +85,15 @@ struct TabSwitcher: View {
         .environment(\.colorScheme, .dark)
         .onAppear(perform: arrive)
         .onChange(of: tabs.all.map(\.id)) { _, ids in takeIn(ids) }
+    }
+
+    /// Whether a card shows anywhere in the open deck (where every card
+    /// ends up, or starts from), or is the one growing to or from the page.
+    private func inSight(_ tab: Tab, index: Int, g: Deck) -> Bool {
+        if tab.id == lifted || tab.id == tabs.current?.id { return true }
+        if case .leaving(let chosen) = phase, chosen == tab.id { return true }
+        let d = CGFloat(index) - position
+        return d >= -4.05 && g.x(d) < g.W + 1
     }
 
     // MARK: - one card
@@ -412,7 +430,12 @@ struct TabSwitcher: View {
         HStack {
             footCircle("desktopcomputer", label: "Your Mac\u{2019}s spaces", id: "switcher.spaces") { browser.spacesOpen = true }
             Spacer()
-            Button { browser.newSearch() } label: {
+            Button {
+                // The cards fall back into the tab button and the deck
+                // fades as the search comes up, not cut away at once.
+                withAnimation(Self.move) { phase = .leaving(nil) }
+                browser.newSearch()
+            } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(.white)

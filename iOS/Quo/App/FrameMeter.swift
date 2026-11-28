@@ -48,3 +48,46 @@ final class FrameMeter: NSObject {
         }
     }
 }
+
+/// Keeps a ProMotion screen at its full rate while something is moving.
+/// Left to itself iOS can drop the refresh rate under a SwiftUI animation,
+/// and the tab switcher then moves at a fraction of the frames a finger
+/// expects; a display link asking for 120 while it runs keeps it there.
+/// It stops as soon as nothing needs it, so a still screen costs nothing.
+@MainActor
+final class FrameBoost: NSObject {
+    static let shared = FrameBoost()
+    private var link: CADisplayLink?
+    private var holds = 0
+    private var until: CFTimeInterval = 0
+
+    /// Full rate for the next few moments: a motion of that length.
+    func hold(for seconds: TimeInterval) {
+        until = max(until, CACurrentMediaTime() + seconds)
+        run()
+    }
+
+    /// Full rate until `end()`: something on screen that moves as it likes.
+    func begin() {
+        holds += 1
+        run()
+    }
+
+    func end() {
+        holds = max(0, holds - 1)
+    }
+
+    private func run() {
+        guard link == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard holds == 0, link.timestamp > until else { return }
+        link.invalidate()
+        self.link = nil
+    }
+}
