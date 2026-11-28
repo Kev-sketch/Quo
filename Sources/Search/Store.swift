@@ -14,10 +14,14 @@ enum Store {
     /// is not belt and braces: a development build launched from a terminal
     /// once wrote over somebody's real session, and asking a person to
     /// remember a flag is not a safeguard.
-    static var testing: Bool {
-        if ProcessInfo.processInfo.environment["SEARCH_PROBE"] != nil { return true }
-        return Bundle.main.executablePath?.contains("/.build/") == true
-    }
+    ///
+    /// Asked a hundred thousand times in a launch's first seconds with
+    /// hundreds of tabs: read with getenv, not ProcessInfo's environment,
+    /// which is a fresh dictionary of every variable at each call (13 MB
+    /// allocated and freed again in ten seconds at 400 tabs), and still
+    /// read each time, as a unit test sets SEARCH_PROBE before its world.
+    static var testing: Bool { getenv("SEARCH_PROBE") != nil || fromBuildFolder }
+    private static let fromBuildFolder = Bundle.main.executablePath?.contains("/.build/") == true
 
     /// Which test world a test run lives in. SEARCH_PROBE=1, or a run from
     /// the build folder, is the test world, "Search (test)". SEARCH_PROBE=
@@ -38,7 +42,7 @@ enum Store {
     /// the way WebKit slows them, App Nap left to macOS — so what gets
     /// measured is what people get.
     static var measuring: Bool {
-        testing && ProcessInfo.processInfo.environment["SEARCH_MEASURE"] != nil
+        testing && getenv("SEARCH_MEASURE") != nil
     }
 
     /// Cookies, sign-ins, caches. WebKit keeps its default store per bundle,
@@ -76,6 +80,30 @@ enum Store {
         guard store.responds(to: set) else { return }
         typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
         unsafeBitCast(store.method(for: set), to: Setter.self)(store, set, !keepsSignIns)
+    }
+
+    /// Something done to a page through Search's own controls on its behalf
+    /// — the floating video's play, pause and skip, the player at the foot
+    /// of the sidebar, ⇧⌘M — counted as using the site, as a click on the
+    /// page is. Tracking prevention (above) wipes a site it counts as a
+    /// tracker once nobody has used it for 30 days, and youtube.com, framed
+    /// on every other site, is one: someone who only ever watched, pausing
+    /// from the floating video, was signed out every few weeks. A script
+    /// run in the page never counts, even with the gesture WebKit lends it
+    /// (measured), so it is told so through a name outside the public
+    /// framework, the one Safari's own testing uses. Only for a site's own
+    /// http(s) page, and only while tracking prevention is on.
+    @MainActor static func interacted(with web: WKWebView) {
+        guard !keepsSignIns, let url = web.url else { return }
+        interacted(with: url, in: web.configuration.websiteDataStore)
+    }
+
+    @MainActor static func interacted(with url: URL, in store: WKWebsiteDataStore, done: @escaping () -> Void = {}) {
+        let log = NSSelectorFromString("_logUserInteraction:completionHandler:")
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host() != nil,
+              store.responds(to: log) else { return done() }
+        typealias Log = @convention(c) (AnyObject, Selector, NSURL, @escaping @convention(block) () -> Void) -> Void
+        unsafeBitCast(store.method(for: log), to: Log.self)(store, log, url as NSURL, done)
     }
 
     /// Off, the store's cookie policy is Always too: left as it was, it took

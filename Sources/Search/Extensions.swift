@@ -684,6 +684,10 @@ final class Extensions: NSObject, ObservableObject {
             if contexts[item.id] == nil, loadsThisRun.contains(item.id) { loadedBefore.insert(item.id); installing.remove(item.id) }
             loadsThisRun.insert(item.id)
             notStarted[item.id] = nil
+            sessionRulesGiven.remove(item.id)
+            sessionRulesSpilled.remove(item.id)
+            loadedAt[item.id] = Date()
+            sweepKeptSessionRules(item.id)
             contexts[item.id] = context
             openAside(in: context)
             // Keys you gave its commands in Settings › Shortcuts (#189).
@@ -709,13 +713,36 @@ final class Extensions: NSObject, ObservableObject {
     /// work, but WebKit gives extensions no way to stop or change a request
     /// that way, so not one request is blocked (#1208). Said in Settings and
     /// at install rather than leaving a row that looked like any other.
-    static func cantDo(_ manifest: [String: Any]) -> String? {
+    ///
+    /// And on macOS 15, WebAssembly in a Manifest V3 extension's own pages:
+    /// WebKit there refuses to make a WebAssembly instance in them whatever
+    /// their policy says, 'wasm-unsafe-eval' included (a module compiles,
+    /// an instance is refused), where a page with the same policy, or a
+    /// Manifest V2 extension, runs it. Bitwarden's popup then says
+    /// WebAssembly isn't supported (#1383, #716). On macOS 26 it runs. It is
+    /// WebKit's to allow; said here so the extension isn't taken for broken.
+    static func cantDo(_ manifest: [String: Any],
+                       macOS: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) -> String? {
+        let limits = [blocking(manifest), wasm(manifest, macOS: macOS)].compactMap { $0 }
+        return limits.isEmpty ? nil : limits.joined(separator: " ")
+    }
+
+    private static func blocking(_ manifest: [String: Any]) -> String? {
         let asked = (manifest["permissions"] as? [Any] ?? []).compactMap { $0 as? String }
         // One that also has request rules blocks with those.
         guard asked.contains("webRequestBlocking"), !asked.contains(where: { $0.hasPrefix("declarativeNetRequest") }) else { return nil }
         let lite = (manifest["name"] as? String)?.hasPrefix("uBlock Origin") == true
             ? " uBlock Origin Lite, from the Chrome Web Store, blocks them here." : ""
         return "Can’t block requests: Safari’s engine doesn’t let extensions block them with webRequestBlocking. What it does inside pages still works." + lite
+    }
+
+    /// See cantDo: an MV3 extension whose pages' policy asks for WebAssembly.
+    private static func wasm(_ manifest: [String: Any], macOS: Int) -> String? {
+        guard macOS < 26, (manifest["manifest_version"] as? Int) == 3 else { return nil }
+        let policy = manifest["content_security_policy"]
+        let pages = (policy as? [String: Any])?["extension_pages"] as? String ?? policy as? String ?? ""
+        guard pages.contains("wasm-unsafe-eval") else { return nil }
+        return "WebAssembly doesn’t run in its own pages on macOS 15: Safari’s engine there refuses it to these extensions whatever they ask, so parts that need it, like Bitwarden’s popup, won’t open. On macOS 26 they do."
     }
 
     /// WebKit's error in a line: the manifest problem it names, where it
@@ -758,6 +785,9 @@ final class Extensions: NSObject, ObservableObject {
         ExtensionShims.panelTabIDs[id] = nil
         ExtensionShims.panelOff.remove(id)
         if let held = ExtensionShims.awake.removeValue(forKey: id) { IOPMAssertionRelease(held) }
+        sessionRulesGiven.remove(id)
+        sessionRulesSpilled.remove(id)
+        loadedAt[id] = nil
         // Its ports read as gone only once WebKit has had a turn.
         DispatchQueue.main.async { ExtensionNative.stopOrphans() }
         contexts[id] = nil
@@ -1006,6 +1036,38 @@ final class Extensions: NSObject, ObservableObject {
         return loadedBefore.contains(id) ? "update" : nil
     }
 
+    /// Session rules the shim keeps as dynamic ones (see "Session rules,
+    /// kept" in the shim): the extensions that have given this load's set,
+    /// those whose kept rules went back to being session rules to make room
+    /// for dynamic ones, and when each loaded. None outlives the load, as
+    /// session rules don't.
+    var sessionRulesGiven: Set<String> = []
+    var sessionRulesSpilled: Set<String> = []
+    private(set) var loadedAt: [String: Date] = [:]
+
+    /// Whether any of its session rules are kept, from one launch to the next.
+    func keepsSessionRules(_ id: String, _ any: Bool) {
+        if any { Store.settings.set(true, forKey: "extensions.kept.\(id)") }
+        else { Store.settings.removeObject(forKey: "extensions.kept.\(id)") }
+    }
+
+    /// The shim's background takes away kept session rules not given again
+    /// 30 s after loading, on a timer that never runs if the background
+    /// isn't running then: WebKit hadn't started it, or put it to sleep
+    /// first. A few seconds after that, it is started, and takes them away
+    /// as it starts. Without this, rules from the last launch could hold
+    /// until the extension next sets any.
+    private func sweepKeptSessionRules(_ id: String) {
+        guard Store.settings.bool(forKey: "extensions.kept.\(id)") else { return }
+        let loaded = loadedAt[id]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 35) { [weak self] in
+            guard let self, self.loadedAt[id] == loaded, !self.sessionRulesGiven.contains(id),
+                  Store.settings.bool(forKey: "extensions.kept.\(id)"),
+                  let context = self.contexts[id], context.webExtension.hasBackgroundContent else { return }
+            context.loadBackgroundContent { _ in }
+        }
+    }
+
     @discardableResult
     func revive(_ id: String, because reason: String) -> Bool {
         guard let item = installed.first(where: { $0.id == id }), item.enabled,
@@ -1185,6 +1247,7 @@ final class Extensions: NSObject, ObservableObject {
         Store.settings.removeObject(forKey: "extensions.private.\(id)")
         SiteAccess.forget(id)
         clickGrants[id] = nil
+        Store.settings.removeObject(forKey: "extensions.kept.\(id)")
         installed.removeAll { $0.id == id }
         save()
         try? FileManager.default.removeItem(at: Extensions.folder(for: id))
@@ -1410,15 +1473,8 @@ final class Extensions: NSObject, ObservableObject {
         // Permission approval can wait past the next check; its staging folder must stay its own.
         guard updating.insert(item.id).inserted else { return }
         defer { updating.remove(item.id) }
-        var parts = URLComponents(string: "https://clients2.google.com/service/update2/crx")!
-        parts.queryItems = [
-            URLQueryItem(name: "response", value: "updatecheck"),
-            URLQueryItem(name: "prodversion", value: Crx.chromeVersion),
-            URLQueryItem(name: "acceptformat", value: "crx3"),
-            URLQueryItem(name: "x", value: "id=\(item.id)&v=\(item.version)&uc"),
-        ]
-        guard let url = parts.url,
-              let (data, _) = try? await ProxyNetwork.session.data(from: url),
+        guard let request = Crx.updateCheckRequest(id: item.id, version: item.version),
+              let (data, _) = try? await ProxyNetwork.session.data(for: request),
               let xml = String(data: data, encoding: .utf8),
               // The answer is the <updatecheck> element alone: status="ok"
               // with a version when there is a newer one, "noupdate" when
@@ -1521,9 +1577,12 @@ final class Extensions: NSObject, ObservableObject {
         let patterns = context.webExtension.allRequestedMatchPatterns.filter { !withheld($0) }
         for pattern in patterns {
             // WebKit copies injected scripts per granted pattern. A wildcard
-            // already covers its named hosts; keep schemes and paths unchanged.
+            // already covers its named hosts, and a site's /* its narrower
+            // paths (Enhancer for YouTube's /embed/*, /live_chat*, /shorts/*
+            // had its scripts run four times on every YouTube page, #1465);
+            // keep schemes unchanged.
             let covered = patterns.contains { other in
-                other.string != pattern.string && other.scheme == pattern.scheme && other.path == pattern.path
+                other.string != pattern.string && other.scheme == pattern.scheme
                     && other.matches(pattern) && (!pattern.matches(other) || other.string < pattern.string)
             }
             guard !covered else { continue }
@@ -2020,6 +2079,12 @@ extension Extensions: WKWebExtensionControllerDelegate {
     func webExtensionController(_ controller: WKWebExtensionController, openNewTabUsing configuration: WKWebExtension.TabConfiguration, for extensionContext: WKWebExtensionContext) async throws -> (any WKWebExtensionTab)? {
         // In the window asked for, or the one in front.
         guard let browser = (configuration.window as? ExtensionWindow)?.browser ?? browser else { return nil }
+        // No address is Chrome's New Tab page, ⌘T's blank tab here. Vimium C
+        // asks this way when its New tab URL is about:newtab.
+        if configuration.url == nil, configuration.shouldBeActive, !configuration.shouldBePinned, !browser.websitePopup {
+            browser.newTab()
+            return browser.active.map { adapter(for: $0) }
+        }
         let url = configuration.url ?? URL(string: "about:blank")!
         try Extensions.mayOpen(url)
         let tab = browser.open(url, foreground: configuration.shouldBeActive, atEnd: true)

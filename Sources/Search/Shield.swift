@@ -155,6 +155,11 @@ final class Shield: ObservableObject {
         "mixpanel.com", "amplitude.com", "segment.com", "segment.io",
         "branch.io", "appsflyer.com", "adjust.com", "analytics.tiktok.com",
         "connect.facebook.net", "ads-twitter.com", "analytics.twitter.com",
+        // Playwire's ad stack and the scripts that come with it to bring ads
+        // back past a blocker, or to see one (albumoftheyear.org): each a
+        // whole-domain block in EasyList, as the beacon is in EasyPrivacy.
+        "intergient.com", "btloader.com", "ad-delivery.net", "mentorsticks.com",
+        "dns-finder.com", "confiant-integrations.net", "cloudflareinsights.com",
     ]
 
     /// The few slots that are reliably an advertisement and nothing else. Kept
@@ -184,7 +189,23 @@ final class Shield: ObservableObject {
         (["*theguardian.com"], ".top-fronts-banner-ad-container"),
         (["*independent.co.uk", "*the-independent.com"], "#billboard-wrapper"),
         (["*cnn.com"], ".ad-slot-header__wrapper"),
+        (["*albumoftheyear.org"], ".headerAd, .homePageAdSquare"),
     ]
+
+    /// Reddit's own promoted posts: custom elements the page puts straight
+    /// in its light DOM (the feed, a post's comments, the sidebar), so a
+    /// plain hiding rule reaches them. Only reddit.com; a normal post is a
+    /// `shreddit-post`, never one of these. Test runs can add a local
+    /// stand-in for Reddit (`test.redditHosts`).
+    private static let reddit = [
+        "shreddit-ad-post", "shreddit-comments-page-ad", "shreddit-sidebar-ad",
+        "shreddit-dynamic-ad-link", "comment-tree-ad", ".promotedlink",
+    ]
+
+    static var redditSites: [String] {
+        let extra = Store.testing ? (Store.settings.stringArray(forKey: "test.redditHosts") ?? []) : []
+        return ["*reddit.com"] + extra.map { "*" + $0 }
+    }
 
     static func networkFilter(for domain: String) -> String {
         let escaped = domain.replacingOccurrences(of: ".", with: "\\.")
@@ -216,6 +237,11 @@ final class Shield: ObservableObject {
                 "action": ["type": "css-display-none", "selector": entry.selector],
             ]
         }
+
+        rules.append([
+            "trigger": ["url-filter": ".*", "if-domain": Shield.redditSites],
+            "action": ["type": "css-display-none", "selector": Shield.reddit.joined(separator: ", ")],
+        ])
 
         guard let data = try? JSONSerialization.data(withJSONObject: rules, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8)

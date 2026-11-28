@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import os
 import WebKit
 
@@ -252,6 +253,9 @@ extension Browser {
              NSURLAuthenticationMethodHTTPDigest,
              NSURLAuthenticationMethodNTLM:
             signIn(webView, challenge, completionHandler)
+        case NSURLAuthenticationMethodClientCertificate:
+            // Page loads and what they pull in alike (ClientCertificates.swift).
+            clientCertificate(webView, challenge, completionHandler)
         default:
             completionHandler(.performDefaultHandling, nil)
         }
@@ -278,7 +282,10 @@ extension Browser {
             return
         }
         let host = challenge.protectionSpace.host.lowercased()
-        if Dialogs.isLoopback(host) || Dialogs.excused.contains(host) {
+        // The exact certificate that was shown, not the site: another bad one
+        // on the same name asks again.
+        let excuse = Dialogs.excuse(host, trust)
+        if Dialogs.isLoopback(host) || Dialogs.excused.contains(excuse) {
             completionHandler(.useCredential, URLCredential(trust: trust))
             return
         }
@@ -303,7 +310,7 @@ extension Browser {
                     completionHandler(.cancelAuthenticationChallenge, nil)
                     return
                 }
-                Dialogs.excused.insert(host)
+                Dialogs.excused.insert(excuse)
                 completionHandler(.useCredential, URLCredential(trust: trust))
             }
         }, drop: { completionHandler(.cancelAuthenticationChallenge, nil) })
@@ -392,9 +399,15 @@ extension Browser {
 
     private func pageProcessEnded(_ webView: WKWebView, _ end: PageEnd) {
         cancelDisplay(for: webView)
+        if let asking = certificateTab(for: webView) { dropCertificateAsks(for: asking.id) }
         guard let tab = tab(for: webView) else { return }
         dropQuestions(for: tab.id)
         let host = tab.address?.host() ?? ""
+        // An extension's page shares its process with the extension's
+        // worker: its ports to apps on the Mac went with it.
+        if #available(macOS 15.4, *), tab.address?.scheme == "chrome-extension", !host.isEmpty {
+            ExtensionNative.processEnded(of: host, end.name)
+        }
         // On screen, either half of a pair: straight back, a reload beats a
         // white page with a button on it — unless it keeps dying (see
         // recoverFromCrash). Behind another tab: the moment you come back to it.
@@ -410,8 +423,16 @@ extension Browser {
 }
 
 enum Dialogs {
-    /// Sites with bad certificates that were accepted, for this launch only.
+    /// Bad certificates that were accepted, each with its site, for this
+    /// launch only. See `excuse`.
     static var excused = Set<String>()
+
+    /// A site and the SHA-256 of the leaf certificate it showed.
+    static func excuse(_ host: String, _ trust: SecTrust) -> String {
+        let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
+        let der = leaf.map { SecCertificateCopyData($0) as Data } ?? Data()
+        return host + "|" + SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
+    }
 
     static func alert(from frame: WKFrameInfo, saying message: String) -> NSAlert {
         let alert = NSAlert()

@@ -45,6 +45,9 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
     /// The popup's web view, while one is up — for the bench.
     var view: WKWebView? { web }
 
+    /// The window this extension's popup was opened from, while it is open.
+    func browser(for id: String) -> Browser? { extensionID == id ? page?.browser : nil }
+
     /// The popup asking for the camera or microphone: asked on the card of
     /// the window in front, named as the extension and remembered for it,
     /// as for any of its pages (see Browser.askedForCapture) — never
@@ -445,12 +448,27 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
     /// A link that asks for a new window becomes a tab, and the popup goes —
     /// the way it does in Chrome when you follow a link out of one.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        leave(for: action.request.url)
+        return nil
+    }
+
+    /// A link with target="_blank" (or a form aimed at a new window): in a
+    /// view built from an extension's configuration WebKit asks for its
+    /// policy and then never asks for the new view, so the click did
+    /// nothing — Raindrop.io's Sign in (idea 972). It's taken here instead.
+    /// window.open still comes through createWebViewWith above.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard action.targetFrame == nil, webView === web else { return decisionHandler(.allow) }
+        decisionHandler(.cancel)
+        leave(for: action.request.url)
+    }
+
+    private func leave(for url: URL?) {
         // The same rule as tabs.create: never a file on this Mac, never javascript:.
-        if let url = action.request.url, (try? Extensions.mayOpen(url)) != nil {
+        if let url, (try? Extensions.mayOpen(url)) != nil {
             Extensions.shared.browser?.open(url, foreground: true)
         }
         close()
-        return nil
     }
 
     /// The click being handled, not the live mouse state: AppKit can close

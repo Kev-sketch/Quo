@@ -44,7 +44,10 @@ extension Browser {
             if web.cameraCaptureState == from { web.setCameraCaptureState(to) {} }
             if web.microphoneCaptureState == from { web.setMicrophoneCaptureState(to) {} }
         }
-        if !shown { settleCapture(for: page) }
+        if !shown {
+            settleCapture(for: page)
+            if let web = page.built { cancelDisplay(for: web) }
+        }
         if shown, let held = heldDialogs.removeValue(forKey: page.id) {
             DispatchQueue.main.async { held.forEach { $0.present() } }
         }
@@ -128,7 +131,9 @@ extension Browser {
             peekFrom = nil
         }
         heldDialogs.removeValue(forKey: page.id)?.forEach { $0.dismiss() }
+        dropCertificateAsks(for: page.id)
         settleCapture(for: page)
+        if let web = page.built { cancelDisplay(for: web) }
         page.close()
     }
 
@@ -136,7 +141,7 @@ extension Browser {
     /// and once there it is the tab, in place — the zoom seen to its end.
     func openPeekGrown() {
         guard peekTab != nil, !peekFill else { return }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if Motion.reduced {
             peekPinch = 0
             return keepPeek(instant: true)
         }
@@ -235,7 +240,7 @@ struct PeekPanel: View {
                         Knob("xmark", help: "Close (esc)") { browser.closePeek() }
                         // ⌥ on it keeps the page beside this one, with Split
                         // View on, as the button under it does.
-                        Knob("arrow.up.left.and.arrow.down.right", help: "Open as a tab (⌘↩)") {
+                        Knob("arrow.up.left.and.arrow.down.right", help: "Open as a tab (⌘O or ⌘↩)") {
                             browser.keepPeek(beside: NSEvent.modifierFlags.contains(.option))
                         }
                         if browser.prefs.splitView {

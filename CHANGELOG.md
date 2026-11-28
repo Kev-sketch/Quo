@@ -11,6 +11,18 @@ in [ROADMAP.md](ROADMAP.md).
 
 ## Unreleased
 
+### Changed
+
+- On macOS 15, Settings › Extensions says under a Manifest V3 extension whose pages need WebAssembly, Bitwarden's among them, that it won't run there: WebKit on macOS 15 refuses WebAssembly in these extensions' own pages whatever they ask, and the popup only said WebAssembly isn't supported. On macOS 26 it runs. `swift test --filter ExtensionLimitsTests`. Reported by [@Rokai-Jibe](https://github.com/Rokai-Jibe) ([#1383](https://github.com/driceroland/Search/issues/1383))
+- Settings › Browsing › Site shortcuts › Add: the empty boxes say "word" and "address with %s for the words, e.g. …" in italics, instead of a yt and a YouTube address that looked filled in. (idea 810)
+- Finding a setting in Settings lists what is always on, with nothing to set, apart under its own heading after the settings, so a row with no switch no longer looks like a setting gone missing. (idea 483)
+
+### Fixed
+
+- Search no longer asks to save a password nobody typed. A logged-in dashboard's list asked "Save the password for 40" after a click: its page size was taken for the name and a key the page showed masked for the password. A password is offered only once something was typed or filled into its box, and the name only comes from a box that could hold one: not a list's picker, a page size or a search, and with no form around the password, only a box that says it takes a name. `python3 Tests/password_false_offer.py`
+- Float the video on its own floats only a video you are watching: one playing with sound, or muted after you heard it, big enough to watch, longer than a loop, and not a preview in a link or a thumbnail. Leaving YouTube's home page during a muted hover preview floated the preview, and the little window went black when it ended. A floated video that ends, loses its source or goes from its page now closes the window. ⇧⌘P still floats any video. `python3 Tests/float_preview.py` (idea 923)
+- Closing a window while another stays open stops that window’s background checks for tabs to put to sleep. `swift test --filter KeepAwakeTests`. Thanks [@shawn-t516](https://github.com/shawn-t516) ([#1356](https://github.com/driceroland/Search/pull/1356))
+
 ### Held back
 
 Not in this version, kept on main for a later one:

@@ -1501,14 +1501,19 @@ private struct PinSquare: View, Equatable {
         }
         .animation(Motion.quick, value: peek?.id)
         .contentShape(RoundedRectangle(cornerRadius: scale * 9 / 34, style: .continuous))
-        .modifier(TabPress(enabled: !lettering && !pickedAmongOthers, active: live, selected: $selectedOnPress) {
+        .modifier(TabPress(enabled: !lettering && !pickedAmongOthers, active: live, selected: $selectedOnPress, again: { opened in
+            // A double-click: home, from this square or another (PinDouble).
+            guard PinDouble.goesHome(clicks: 2, live: live, opened: opened, wandered: PinDouble.wandered(tab)) else { return }
+            browser.clearTabSelection()
+            browser.goHome(tab)
+        }) {
             browser.clearTabSelection()
             browser.select(tab)
         })
-        .modifier(OneClick(double: live) {
-            guard !selectedOnPress, TabClick.flags.intersection([.command, .shift, .option]).isEmpty else { return }
+        .modifier(OneClick(double: false) {
+            guard !selectedOnPress, !live, TabClick.flags.intersection([.command, .shift, .option]).isEmpty else { return }
             browser.clearTabSelection()
-            if live { browser.goHome(tab) } else { browser.select(tab) }
+            browser.select(tab)
         })
         .modifier(ModifiedTabClick { browser.extendTabSelection(to: tab, modifiers: $0) })
         .modifier(OptionClick { if !lettering { browser.optionClick(tab) } })
@@ -1645,6 +1650,9 @@ private struct SideRow: View, Equatable {
                             // A coding agent at work here: a dot on the
                             // icon's corner, the row as it was.
                             .overlay(alignment: .bottomTrailing) { AgentMark(tab: tab) }
+                            // A pinned row away from its page: the icon takes
+                            // it back (PinIconHome).
+                            .modifier(PinIconHome(browser: browser, tab: tab, enabled: interactive))
                     }
                     if tab.bench, !tab.agent {
                         // A script's tab, not yours.

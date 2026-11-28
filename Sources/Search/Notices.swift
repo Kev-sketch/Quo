@@ -148,17 +148,28 @@ struct PickingCard: View {
         HStack(spacing: 10) {
             NoticeIcon(symbol: "cursorarrow.rays")
             NoticeText("Click anything to hide it")
-            HStack(spacing: 5) {
-                NoticeKey("⌘Z")
-                Text("Undo")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Palette.muted)
-            }
-            .padding(.leading, 4)
+            NoticeHint(key: "↑↓", label: "Wider, narrower")
+                .padding(.leading, 4)
+            NoticeHint(key: "⌘Z", label: "Undo")
             NoticeButton("Done", action: done)
                 .help("Esc")
         }
         .noticeCard()
+    }
+}
+
+/// A key and what it does, quietly, beside a notice's words.
+struct NoticeHint: View {
+    let key: String
+    let label: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            NoticeKey(key)
+            Text(label)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Palette.muted)
+        }
     }
 }
 
