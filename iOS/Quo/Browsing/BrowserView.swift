@@ -201,7 +201,9 @@ final class Browser: ObservableObject {
 
     /// The page's scrolling: down far enough folds the bar, up brings it.
     func scrolled(_ delta: CGFloat, dragging: Bool, tab: Tab) {
-        guard panel == .none, Sites.shared.settings(for: tab.host).collapseBar else { return }
+        // Only the page in front: one kept behind it moving (laid out again,
+        // say) mustn't fold or bring back the bar.
+        guard tab === tabs.current, panel == .none, Sites.shared.settings(for: tab.host).collapseBar else { return }
         // Back at the top: always the whole bar.
         if tab.lastOffset < 24 {
             if barCollapsed { barCollapsed = false }

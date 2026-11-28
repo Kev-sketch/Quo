@@ -57,7 +57,11 @@ struct TabSwitcher: View {
                     empty.frame(width: g.W, height: g.H)
                 }
 
-                ForEach(Array(cards.enumerated()), id: \.element.id) { index, tab in
+                // Only the cards that can be seen: off the right edge, or
+                // tucked out of sight on the left, they aren't drawn at all,
+                // so the deck moves as smoothly with forty tabs as with four.
+                ForEach(Array(cards.enumerated()).filter { inSight($0.element, index: $0.offset, g: g) },
+                        id: \.element.id) { index, tab in
                     card(tab, index: index, count: cards.count, g: g)
                 }
 
@@ -76,6 +80,15 @@ struct TabSwitcher: View {
         .environment(\.colorScheme, .dark)
         .onAppear(perform: arrive)
         .onChange(of: tabs.all.map(\.id)) { _, ids in takeIn(ids) }
+    }
+
+    /// Whether a card shows anywhere in the open deck (where every card
+    /// ends up, or starts from), or is the one growing to or from the page.
+    private func inSight(_ tab: Tab, index: Int, g: Deck) -> Bool {
+        if tab.id == lifted || tab.id == tabs.current?.id { return true }
+        if case .leaving(let chosen) = phase, chosen == tab.id { return true }
+        let d = CGFloat(index) - position
+        return d >= -4.05 && g.x(d) < g.W + 1
     }
 
     // MARK: - one card

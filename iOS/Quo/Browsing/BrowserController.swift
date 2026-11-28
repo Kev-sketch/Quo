@@ -413,6 +413,12 @@ final class BrowserController: UIViewController, UIGestureRecognizerDelegate {
         let hidden = browser.chromeHidden || (browser.barCollapsed && mode == .bar && tabs.current != nil && pull == nil)
         chrome.transform = hidden ? CGAffineTransform(translationX: 0, y: 150) : .identity
         chrome.isUserInteractionEnabled = !hidden
+        // The pages learn whether the bar covers their foot; not while the
+        // switcher has them, so a page shrinking into its card doesn't lay
+        // itself out again on the way.
+        if !browser.chromeHidden {
+            for slot in slots.values { slot.barShown = !hidden }
+        }
     }
 
     /// The bar as a rail: its buttons stand clear in the column, no surface
