@@ -2,6 +2,20 @@
 
 Newest first. Each version starts with its own heading, `## 0.1.0 · 20 November 2026`, and the paragraphs under it. The first paragraph of the newest is the line under the version in Settings › About and the release's notes on GitHub; all of them are in Settings › About › What's New, above Search's own.
 
+## 1.0.6 · 28 November 2026
+
+Space colours as faint as you want, download speeds, and 130 fixes from Search.
+
+Strength in a space's Colour… picker is a slider now. It goes from Faint, which is just a touch of colour over the plain greys and way under the old Subtle, all the way up to Vivid. It catches on Subtle, Rich and Vivid as you drag, so those are easy to hit, and anything in between is yours. The picker's tidier too: Strength and Grain sit together, and Auto, Light and Dark moved up to the corner since they're for every space anyway.
+
+Downloads show how fast they're coming in, in the card in the column and in the Downloads list: "1.52 of 5.23 GB · 41 MB/s · 2 min left". The speed is from the last few seconds, so the time left actually follows your connection now. One that goes quiet says Stalled.
+
+When an agent like Claude Code is using Quo, the glow only goes round the tabs it opened or is working in, not every tab you look at. The tab it's working in also gets the same moving light and three dots in the column that an AI extension's tabs get, instead of a tiny blue dot.
+
+The row you're on in ⌘T and ⌘L actually stands out now. In Dark it was basically invisible.
+
+Plus 130 fixes and small things from Search, picked one by one so nothing of Quo's got stepped on. A few you might notice: File › Open File… and Edit › Paste and Match Style, Open Image in Split View in a picture's right-click menu, a bookmarks folder with thousands of things in it opens at once, ⇧⌘T puts a split's page back with its history, uBlock Origin Lite keeps blocking right after launch, Bitwarden's newest update arrives, security keys work with passkeys off, games can lock the pointer, Find on Page reads more of the page, and Hide Elements lets you pick something wider or narrower with ↑ and ↓ and only says it's hidden once it really is.
+
 ## 1.0.5 · 26 November 2026
 
 No more "New in Search 1.0.4" card.

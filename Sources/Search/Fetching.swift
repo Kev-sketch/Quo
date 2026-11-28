@@ -33,6 +33,13 @@ final class FetchEntry: ObservableObject, Identifiable {
     @Published private(set) var stalled = false
     var stallAfter: TimeInterval = 10
     private var stallWatch: Task<Void, Never>?
+    /// How fast it's coming in, in bytes a second, over the last few
+    /// seconds: nil until there is enough to tell, and while stalled,
+    /// paused or stopped. Set at most once a second, so the figure reads
+    /// rather than flickers.
+    @Published private(set) var bytesPerSecond: Double?
+    private var samples: [(at: Date, bytes: Int64)] = []
+    private var rateShown = Date.distantPast
 
     private struct PartialFileVersion: Equatable {
         let volume: UInt64
@@ -98,6 +105,7 @@ final class FetchEntry: ObservableObject, Identifiable {
         errorDescription = nil
         state = .downloading
         self.operationID = UUID()
+        forgetRate()
         watchForStall()
     }
 
@@ -110,7 +118,50 @@ final class FetchEntry: ObservableObject, Identifiable {
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled, let self, self.state == .downloading else { return }
             self.stalled = true
+            self.forgetRate()
         }
+    }
+
+    /// The speed over the last few seconds of what came in. Two seconds of
+    /// samples at least before it says anything: the first moments of a
+    /// download are mostly the connection being made.
+    func measure(_ bytes: Int64, at now: Date = Date()) {
+        if let last = samples.last, bytes < last.bytes { samples.removeAll() }
+        samples.append((now, bytes))
+        samples.removeAll { now.timeIntervalSince($0.at) > Self.rateWindow }
+        guard now.timeIntervalSince(rateShown) >= 1, let first = samples.first else { return }
+        let spent = now.timeIntervalSince(first.at)
+        guard spent >= 2 else { return }
+        rateShown = now
+        bytesPerSecond = Double(bytes - first.bytes) / spent
+    }
+
+    static let rateWindow: TimeInterval = 5
+
+    private func forgetRate() {
+        samples.removeAll()
+        rateShown = .distantPast
+        if bytesPerSecond != nil { bytesPerSecond = nil }
+    }
+
+    /// "12.4 MB/s", in the Mac's own way of writing sizes.
+    static func speed(_ bytesPerSecond: Double) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytesPerSecond.rounded()), countStyle: .file) + "/s"
+    }
+
+    /// "6 min left", from the speed now; nil while that isn't known.
+    var timeLeft: String? {
+        guard !stalled, let rate = bytesPerSecond, rate > 0, totalBytes > completedBytes else { return nil }
+        let seconds = Double(totalBytes - completedBytes) / rate
+        if seconds < 60 { return "\(max(1, Int(seconds.rounded()))) s left" }
+        if seconds < 3600 { return "\(Int((seconds / 60).rounded())) min left" }
+        return "\(Int((seconds / 3600).rounded())) h left"
+    }
+
+    /// "12.4 MB/s" while it's coming in and the speed is known.
+    var speedNow: String? {
+        guard state == .downloading, !stalled, let rate = bytesPerSecond, rate > 0 else { return nil }
+        return Self.speed(rate)
     }
 
     func record(_ progress: Progress, trackFile: Bool = true) {
@@ -119,7 +170,10 @@ final class FetchEntry: ObservableObject, Identifiable {
         let total = max(0, progress.totalUnitCount)
         if completedBytes != completed {
             completedBytes = completed
-            if state == .downloading { watchForStall() }
+            if state == .downloading {
+                watchForStall()
+                measure(completed)
+            }
         }
         if totalBytes != total { totalBytes = total }
         let now = total > 0 ? min(1, max(0, Double(completed) / Double(total))) : nil
@@ -230,6 +284,7 @@ final class FetchEntry: ObservableObject, Identifiable {
     }
 
     func resetProgress() {
+        forgetRate()
         fraction = 0
         completedBytes = 0
         totalBytes = 0
@@ -249,6 +304,7 @@ final class FetchEntry: ObservableObject, Identifiable {
         errorDescription = nil
         stallWatch?.cancel()
         stalled = false
+        forgetRate()
         fraction = nil
         completedBytes = 0
         totalBytes = 0

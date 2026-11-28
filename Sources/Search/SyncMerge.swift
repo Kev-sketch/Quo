@@ -292,7 +292,9 @@ enum SyncItems {
     /// A strength item's text as one this build knows; nil for one it
     /// doesn't (a newer Search's), which it then carries along untouched.
     static func strength(_ text: String) -> SpaceStrength? {
-        SyncMerge.value(String.self, text).flatMap(SpaceStrength.init(rawValue:))
+        // A name (Subtle, Rich, Vivid), or a level between them.
+        if let name = SyncMerge.value(String.self, text) { return SpaceStrength(rawValue: name) }
+        return SyncMerge.value(Double.self, text).flatMap { (0...1).contains($0) ? SpaceStrength($0) : nil }
     }
 
     /// A grain item's text as an amount this build knows: a number from 0

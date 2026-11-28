@@ -51,6 +51,13 @@ extension EnvironmentValues {
 /// shivers and says so, rather than quietly handing your keystrokes to a
 /// search engine.
 struct Omnibox: View {
+    /// The row the arrows are on, and the one under the pointer: the ink
+    /// over the panel, not a grey of their own. Dark's panel is lighter
+    /// than the window's ground (PanelGround), so the live tab's grey sat
+    /// a point off it and the row picked all but vanished.
+    static let pickedFill = Palette.ink.opacity(0.1)
+    static let hoverFill = Palette.ink.opacity(0.05)
+
     @ObservedObject var browser: Browser
     @ObservedObject private var typing: FieldState
     /// Raised over a page by ⌘L, rather than standing on an empty tab.
@@ -482,9 +489,9 @@ struct Omnibox: View {
             .padding(.vertical, m.rowAir)
             .background {
                 if picked {
-                    travelling(RoundedRectangle(cornerRadius: m.rowCorner, style: .continuous).fill(Palette.wash), "picked")
+                    travelling(RoundedRectangle(cornerRadius: m.rowCorner, style: .continuous).fill(Omnibox.pickedFill), "picked")
                 } else if lit {
-                    travelling(RoundedRectangle(cornerRadius: m.rowCorner, style: .continuous).fill(Palette.hover), "hover")
+                    travelling(RoundedRectangle(cornerRadius: m.rowCorner, style: .continuous).fill(Omnibox.hoverFill), "hover")
                 }
             }
             .onHover { on in
@@ -595,7 +602,7 @@ private struct SiteOfferRow: View {
         .padding(.horizontal, m.rowSide)
         .padding(.vertical, m.rowAir)
         .background {
-            if hovering { RoundedRectangle(cornerRadius: m.rowCorner, style: .continuous).fill(Palette.hover) }
+            if hovering { RoundedRectangle(cornerRadius: m.rowCorner, style: .continuous).fill(Omnibox.hoverFill) }
         }
         .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)

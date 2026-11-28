@@ -553,7 +553,12 @@ final class Bench {
                 answer(["error": "select only works on a --test run — it would take your window over"])
                 return
             }
-            guard let tab = find(request, in: browser) else { answer(missing(request)); return }
+            // "agent": true, a coding agent's tab, as you'd click it (its
+            // ring and row are checked with it in front).
+            let ref = (request["id"] as? String ?? "").lowercased()
+            let agents = request["agent"] as? Bool == true && !ref.isEmpty
+                ? browser.tabs.first { $0.agent && $0.id.uuidString.lowercased().hasPrefix(ref) } : nil
+            guard let tab = agents ?? find(request, in: browser) else { answer(missing(request)); return }
             browser.select(tab)
             answer(describe(tab))
 
@@ -3909,7 +3914,7 @@ final class Bench {
             let tabsMenu = NSApp.mainMenu?.items.first(where: { $0.title == "Tabs" })?.submenu
             let brackets = ["Back", "Forward"].map { title in tabsMenu?.items.first { $0.title == title }?.keyEquivalent ?? "" }
             answer(["viewItems": items(view), "spaceItems": items(SpaceMenu.menu(for: browser)), "brackets": brackets,
-                    "launching": browser.launching, "active": browser.active.map(Bench.short) ?? "",
+                    "launching": browser.launching,
                     "on": browser.prefs.usesTabGroups, "groups": browser.tabGroups.map { group in
                 ["id": String(group.id.uuidString.prefix(8)).lowercased(), "name": group.name, "collapsed": group.collapsed,
                  "parent": browser.tabGroups.group(group.parent)?.name ?? NSNull(),
@@ -3920,6 +3925,17 @@ final class Bench {
                  "working": browser.tabs(in: group.id).contains { AgentActivity.shared.working.contains($0.id) }] as [String: Any]
             }, "nested": Bench.lastNest, "row": browser.tabs.map(Bench.short), "shown": browser.shownTabs.map(Bench.short),
                "active": browser.activeID.map { id in browser.tabs.first { $0.id == id }.map(Bench.short) ?? "" } ?? ""])
+
+        case "fetches":
+            // The downloads under way and what their rows say (speed, time
+            // left). Reads only. Test runs only.
+            guard Store.testing else { answer(["error": "fetches only works on a --test run"]); return }
+            answer(["fetches": browser.fetches.entries.map { entry -> [String: Any] in
+                ["name": entry.name, "state": "\(entry.state)", "completed": entry.completedBytes,
+                 "total": entry.totalBytes, "stalled": entry.stalled,
+                 "bytesPerSecond": entry.bytesPerSecond ?? NSNull(),
+                 "speed": entry.speedNow ?? NSNull(), "left": entry.timeLeft ?? NSNull()]
+            }])
 
         case "tospace":
             // Move to Space from a tab's menu, to the Nth space. Test runs only.
@@ -5460,9 +5476,10 @@ final class Bench {
                     LookDraft.shared.end { browser.setSpaceGrain(browser.spaceID, to: amount) }
                 }
             case "strength":
-                // The picker's Strength: subtle, rich or vivid.
+                // The picker's Strength: subtle, rich or vivid, or "level" 0 to 1.
                 let name = request["strength"] as? String ?? ""
-                guard let strength = SpaceStrength(rawValue: name) else { answer(["error": "no strength “\(name)”"]); return }
+                guard let strength = (request["level"] as? Double).map(SpaceStrength.init) ?? SpaceStrength(rawValue: name)
+                else { answer(["error": "no strength “\(name)”"]); return }
                 browser.setSpaceStrength(browser.spaceID, to: strength)
             case "gradient":
                 // The space on screen's gradient, as the editor sets it:
@@ -5505,7 +5522,7 @@ final class Bench {
                 // How strongly the chrome is washed, and with what, as drawn
                 // in a light and a dark window: the opacity and the colours
                 // toned for it (a gradient's ends, or the one colour).
-                "strength": browser.washStrength.rawValue,
+                "strength": browser.washStrength.rawValue ?? browser.washStrength.description, "level": browser.washStrength.level,
                 "toned": { () -> Any in
                     let strength = browser.washStrength, look = browser.wash
                     func toned(_ dark: Bool) -> [String] {
@@ -5524,7 +5541,7 @@ final class Bench {
                 // Each space's own colour and gradient, as kept.
                 "looks": browser.spaces.map { space -> [String: Any] in
                     ["name": space.name, "colour": space.colour, "gradient": space.gradient?.colours ?? [],
-                     "strength": space.washStrength.rawValue, "grain": space.grainAmount]
+                     "strength": space.washStrength.rawValue ?? space.washStrength.description, "grain": space.grainAmount]
                 },
                 // The grain over the wash as drawn, and how much of the tile
                 // shows in a light and a dark window.

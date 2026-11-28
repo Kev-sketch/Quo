@@ -148,11 +148,17 @@ struct SpaceGradient: Codable, Equatable, Hashable {
     }
 }
 
-/// How strongly a space's colour or gradient washes the chrome. Subtle is
-/// the faint wash every space had; Rich and Vivid are for whoever wants the
-/// colour seen, closer to Arc's saturated themes (the Colour… picker's
-/// Strength). Nil in spaces.json is Subtle, so a list from before reads
-/// and writes as it did.
+/// How strongly a space's colour or gradient washes the chrome, from a
+/// touch above no colour at all to Vivid: a level from 0 to 1, set with the
+/// Colour… picker's Strength slider. Subtle (0.3) is the faint wash every
+/// space had; Rich and Vivid are for whoever wants the colour seen, closer
+/// to Arc's saturated themes; below Subtle it fades to barely there, for
+/// whoever finds even Subtle too much. Nil in spaces.json is Subtle, so a
+/// list from before reads and writes as it did.
+///
+/// The three named strengths are written as their names, as they always
+/// were, so a Quo from before reads them; a level between them is written
+/// as a number, which a Quo from before reads as Subtle.
 ///
 /// Stronger, the wash stays on its side of the window's appearance: in a
 /// light window a deeper tint the ink still reads on, in a dark one a deep
@@ -160,47 +166,94 @@ struct SpaceGradient: Codable, Equatable, Hashable {
 /// over; the colour's lightness is held further for that (`tone`), and the
 /// greys and the tab titles are black or white with alpha (see Greys),
 /// keeping their step from whatever ground they land on. Checked against
-/// the worst colours in SpaceGradientTests.
-enum SpaceStrength: String, CaseIterable, Codable, Hashable {
-    case subtle, rich, vivid
+/// the worst colours, at every level, in SpaceGradientTests.
+struct SpaceStrength: Codable, Hashable, CustomStringConvertible {
+    /// 0, barely there, to 1, Vivid; in hundredths, as fine as the slider goes.
+    let level: Double
 
+    init(_ level: Double) {
+        self.level = level.isFinite ? (min(max(level, 0), 1) * 100).rounded() / 100 : Self.subtleLevel
+    }
+
+    static let subtleLevel = 0.3
+    static let subtle = SpaceStrength(subtleLevel)
+    static let rich = SpaceStrength(0.65)
+    static let vivid = SpaceStrength(1)
+
+    /// The named ones, weakest first: what the slider catches on.
+    static let named: [(key: String, name: String, strength: SpaceStrength)] = [
+        ("subtle", "Subtle", .subtle), ("rich", "Rich", .rich), ("vivid", "Vivid", .vivid),
+    ]
+    static var allCases: [SpaceStrength] { named.map(\.strength) }
+
+    /// A named strength by its key, as spaces.json and the bench have them.
+    init?(rawValue: String) {
+        guard let found = Self.named.first(where: { $0.key == rawValue }) else { return nil }
+        self = found.strength
+    }
+
+    /// Its key when it is one of the named ones.
+    var rawValue: String? { Self.named.first { $0.strength == self }?.key }
+
+    /// "Subtle", "Rich" or "Vivid", "Faint" at the least (a touch of colour,
+    /// not none), or how far along it is: "42%".
     var name: String {
-        switch self {
-        case .subtle: return "Subtle"
-        case .rich: return "Rich"
-        case .vivid: return "Vivid"
+        if let named = Self.named.first(where: { $0.strength == self }) { return named.name }
+        return level < 0.005 ? "Faint" : "\(Int((level * 100).rounded()))%"
+    }
+    var description: String { rawValue ?? String(level) }
+
+    /// Never fails: a name this build knows, or a level; anything else (a
+    /// newer Search's) is Subtle. Failing here would fail the whole list.
+    init(from decoder: Decoder) throws {
+        let one = try? decoder.singleValueContainer()
+        if let text = try? one?.decode(String.self) {
+            self = SpaceStrength(rawValue: text) ?? .subtle
+        } else if let number = try? one?.decode(Double.self), (0...1).contains(number) {
+            self = SpaceStrength(number)
+        } else {
+            self = .subtle
         }
     }
 
-    /// Never fails: a strength a newer Search writes, or one that doesn't
-    /// read, is Subtle. Failing here would fail the whole list of spaces.
-    init(from decoder: Decoder) throws {
-        let text = try? decoder.singleValueContainer().decode(String.self)
-        self = text.flatMap(SpaceStrength.init(rawValue:)) ?? .subtle
+    func encode(to encoder: Encoder) throws {
+        var one = encoder.singleValueContainer()
+        if let rawValue { try one.encode(rawValue) } else { try one.encode(level) }
+    }
+
+    // MARK: - what a level does
+
+    /// The levels the wash's numbers are given at, and between them a
+    /// straight line: barely there (0), Subtle, Rich, Vivid.
+    private static let anchors: [Double] = [0, subtleLevel, 0.65, 1]
+
+    private func along(_ values: [Double]) -> Double {
+        let at = Self.anchors
+        guard level > at[0] else { return values[0] }
+        for i in 1..<at.count where level <= at[i] {
+            let t = (level - at[i - 1]) / (at[i] - at[i - 1])
+            return values[i - 1] + (values[i] - values[i - 1]) * t
+        }
+        return values[values.count - 1]
     }
 
     /// How much of the colour the chrome wears. Subtle is the colour's
-    /// wash as it always was (Spaces.washLight, washDark).
+    /// wash as it always was (Spaces.washLight, washDark); the least is a
+    /// third of that, a touch of colour over the plain greys.
     func opacity(dark: Bool) -> Double {
-        switch self {
-        case .subtle: return dark ? Spaces.washDark : Spaces.washLight
-        case .rich: return dark ? 0.22 : 0.18
-        case .vivid: return dark ? 0.40 : 0.30
-        }
+        dark ? along([0.035, Spaces.washDark, 0.22, 0.40]) : along([0.025, Spaces.washLight, 0.18, 0.30])
     }
 
     /// The colour as this strength washes with it: more chroma, and its
     /// lightness held so the washed ground stays light in a light window
     /// (Vivid: no darker than 0.62) and deep in a dark one (Rich: no
-    /// lighter than 0.72, Vivid: 0.48 to 0.58). Subtle is the colour as held.
+    /// lighter than 0.72, Vivid: 0.48 to 0.58). Subtle and below are the
+    /// colour as held.
     func tone(_ colour: OKLab, dark: Bool) -> OKLab {
-        let (boost, band): (Double, ClosedRange<Double>) = {
-            switch self {
-            case .subtle: return (1, 0...1)
-            case .rich: return (1.15, dark ? 0...0.72 : 0...1)
-            case .vivid: return (1.3, dark ? 0.48...0.58 : 0.62...1)
-            }
-        }()
+        let boost = along([1, 1, 1.15, 1.3])
+        let band = dark
+            ? along([0, 0, 0, 0.48])...along([1, 1, 0.72, 0.58])
+            : along([0, 0, 0, 0.62])...1
         // No more chroma than the band allows a colour, however strong: a
         // blue already near it would otherwise wash the column royal blue.
         let chroma = colour.chroma, wanted = min(chroma * boost, max(chroma, OKLab.mostChroma))
@@ -213,14 +266,7 @@ enum SpaceStrength: String, CaseIterable, Codable, Hashable {
     func grain(_ amount: Double, dark: Bool) -> Double {
         // Counted from the old switch's, so a space from then is exactly as it was.
         let base = dark ? Grain.dark : Grain.light
-        let boost: Double = {
-            switch self {
-            case .subtle: return 1
-            case .rich: return 1.25
-            case .vivid: return 1.5
-            }
-        }()
-        return base * (Grain.felt(amount) / Grain.legacy) * boost
+        return base * (Grain.felt(amount) / Grain.legacy) * along([1, 1, 1.25, 1.5])
     }
 
     /// The grain a gradient from before amounts had, switched on.
@@ -866,6 +912,8 @@ struct SpaceLookPicker: View {
     @State private var caught: Int?
     /// The grain while its slider is dragged.
     @State private var grainHeld: Double?
+    /// The strength while its slider is dragged.
+    @State private var strengthHeld: SpaceStrength?
     /// The arrow's turn, counted on rather than wrapped, so it never spins
     /// the long way round from 315° to 0°.
     @State private var turned: Double
@@ -903,10 +951,11 @@ struct SpaceLookPicker: View {
             header
             wheelArea
             presets
-            VStack(spacing: 10) {
-                row("Grain") { grainControl }
+            Rectangle().fill(Palette.hairline).frame(height: 0.5).padding(.horizontal, -16)
+            // How the look sits on the window: how strong, then how grainy.
+            VStack(spacing: roomy ? 12 : 10) {
                 row("Strength") { strengthControl }
-                row("Appearance") { appearanceControl }
+                row("Grain") { grainControl }
             }
         }
         .padding(16)
@@ -941,10 +990,11 @@ struct SpaceLookPicker: View {
                     .foregroundStyle(Palette.muted)
                     .contentTransition(.opacity)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(space.name): \(shownLook?.name ?? "No colour")")
             Spacer(minLength: 0)
+            appearanceControl
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(space.name): \(shownLook?.name ?? "No colour")")
     }
 
     // MARK: wheel
@@ -1180,31 +1230,75 @@ struct SpaceLookPicker: View {
             Text(grain < 0.005 ? "None" : "\(Int((grain * 100).rounded()))%")
                 .font(.system(size: roomy ? 12.5 : 11).monospacedDigit())
                 .foregroundStyle(Palette.muted)
-                .frame(width: roomy ? 38 : 34, alignment: .trailing)
+                .frame(width: roomy ? 42 : 38, alignment: .trailing)
         }
         .opacity(off ? 0.45 : 1)
         .disabled(off)
         .help(off ? "Choose a colour first" : "Film grain over the space's colour")
     }
 
-    /// Subtle, Rich or Vivid, for the colour and the gradient alike. With no
-    /// colour there is nothing to strengthen: shown, but not to be had.
+    /// From a touch of colour to Vivid, for the colour and the gradient
+    /// alike, the window showing it as it's dragged and keeping it when let
+    /// go. With no colour there is nothing to strengthen: shown, but not to
+    /// be had.
     private var strengthControl: some View {
         let off = shownLook == nil
-        return segmented(SpaceStrength.allCases.map { ($0, $0.name, nil) }, selection: space.washStrength, key: "strength") {
-            browser.setSpaceStrength(id, to: $0)
+        let strength = strengthHeld ?? space.washStrength
+        return HStack(spacing: 10) {
+            StrengthSlider(value: strength.level, look: shownLook, angle: angle, tall: roomy ? 26 : 20) { level in
+                strengthHeld = SpaceStrength(level)
+                draft.show(LookDraft.Preview(space: id, look: space.look, strength: SpaceStrength(level), grain: grain))
+            } done: { level in
+                draft.end {
+                    browser.setSpaceStrength(id, to: SpaceStrength(level))
+                    strengthHeld = nil
+                }
+            }
+            Text(strength.name)
+                .font(.system(size: roomy ? 12.5 : 11).monospacedDigit())
+                .foregroundStyle(Palette.muted)
+                .frame(width: roomy ? 42 : 38, alignment: .trailing)
+                .contentTransition(.numericText())
         }
         .opacity(off ? 0.45 : 1)
         .disabled(off)
-        .help(off ? "Choose a colour first" : "How strongly the space's colour shows")
+        .help(off ? "Choose a colour first" : "How strongly the space's colour shows, from a touch to Vivid")
     }
 
     /// The window's appearance, as in Settings › Appearance: for every
-    /// space, here to see the look both ways.
+    /// space, not this one, so it sits apart in the header's corner, here
+    /// to see the look both ways.
     private var appearanceControl: some View {
-        segmented([(Look.system, "Auto", "circle.lefthalf.filled"), (.light, "Light", "sun.max"), (.dark, "Dark", "moon")],
-                  selection: prefs.look, key: "look") { prefs.look = $0 }
-            .help("Light, dark or the Mac's own, for every space, as in Settings › Appearance")
+        let options: [(Look, String, String)] = [(.system, "Auto", "circle.lefthalf.filled"), (.light, "Light", "sun.max"), (.dark, "Dark", "moon")]
+        return HStack(spacing: 0) {
+            ForEach(options.indices, id: \.self) { at in
+                let option = options[at]
+                let on = option.0 == prefs.look
+                Button {
+                    withAnimation(bouncy) { prefs.look = option.0 }
+                } label: {
+                    Image(systemName: option.2)
+                        .font(.system(size: roomy ? 11.5 : 10.5, weight: .semibold))
+                        .foregroundStyle(on ? Palette.ink : Palette.muted)
+                        .frame(width: roomy ? 28 : 24, height: roomy ? 24 : 20)
+                        .background {
+                            if on {
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(Palette.ground)
+                                    .shadow(color: .black.opacity(0.12), radius: 1, y: 0.5)
+                                    .matchedGeometryEffect(id: "look", in: segments)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .help("\(option.1): the window's appearance, for every space")
+                .accessibilityLabel("Appearance: \(option.1)")
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Palette.hover))
     }
 
     /// Roomy: the rows and their controls a size up, as the column's are.
@@ -1218,42 +1312,6 @@ struct SpaceLookPicker: View {
                 .frame(width: roomy ? 80 : 70, alignment: .leading)
             content()
         }
-    }
-
-    /// A small segmented row whose lit segment slides to the one chosen.
-    private func segmented<T: Hashable>(_ options: [(T, String, String?)], selection: T, key: String,
-                                        action: @escaping (T) -> Void) -> some View {
-        HStack(spacing: 0) {
-            ForEach(options.indices, id: \.self) { at in
-                let option = options[at]
-                let on = option.0 == selection
-                Button {
-                    withAnimation(bouncy) { action(option.0) }
-                } label: {
-                    HStack(spacing: roomy ? 5 : 4) {
-                        if let symbol = option.2 { Image(systemName: symbol).font(.system(size: roomy ? 10.5 : 9, weight: .semibold)) }
-                        Text(option.1).font(.system(size: roomy ? 12.5 : 11, weight: on ? .medium : .regular))
-                    }
-                    .foregroundStyle(on ? Palette.ink : Palette.muted)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: roomy ? 28 : 22)
-                    .background {
-                        if on {
-                            RoundedRectangle(cornerRadius: roomy ? 7 : 5, style: .continuous)
-                                .fill(Palette.ground)
-                                .shadow(color: .black.opacity(0.12), radius: 1, y: 0.5)
-                                .matchedGeometryEffect(id: key, in: segments)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel(option.1)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: roomy ? 9 : 7, style: .continuous).fill(Palette.hover))
     }
 
     // MARK: pieces
@@ -1436,6 +1494,85 @@ private struct GrainSlider: View {
         // Held to whole hundredths, and a touch of none at the left end.
         let raw = Double((x - 1 - knob / 2) / room)
         return raw < 0.02 ? 0 : SpaceGrain(raw).amount
+    }
+}
+
+/// Strength: the look on the track from barely there at the left to Vivid
+/// at the right, with a faint mark where Subtle and Rich are. The knob
+/// catches on those as it passes, with a tick under the finger, so the
+/// named ones are easy to land on and anything between is there too.
+private struct StrengthSlider: View {
+    let value: Double
+    let look: SpaceLook?
+    let angle: Double
+    var tall: CGFloat = 20
+    let changed: (Double) -> Void
+    let done: (Double) -> Void
+    @State private var holding = false
+    @State private var caught: Double?
+    private var knob: CGFloat { tall - 2 }
+
+    /// How near a named strength the knob has to come to be caught by it.
+    static let catchWithin = 0.03
+
+    var body: some View {
+        GeometryReader { geo in
+            let track = RoundedRectangle(cornerRadius: tall / 2, style: .continuous)
+            let room = max(geo.size.width - knob - 2, 1)
+            ZStack(alignment: .leading) {
+                track.fill(Palette.hover)
+                // The colour coming in, from a breath of it to all of it.
+                LookFill(look: look, angle: 90, grain: 0, shape: track)
+                    .mask(LinearGradient(colors: [.black.opacity(0.12), .black], startPoint: .leading, endPoint: .trailing))
+                track.strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                // Where Subtle and Rich are (Vivid is the end).
+                ForEach(SpaceStrength.named.dropLast().map(\.strength.level), id: \.self) { mark in
+                    Capsule()
+                        .fill(Color.white.opacity(abs(value - mark) < 0.005 ? 0 : 0.7))
+                        .frame(width: 2, height: tall * 0.36)
+                        .offset(x: 1 + knob / 2 - 1 + room * mark)
+                }
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: knob, height: knob)
+                    .shadow(color: .black.opacity(0.25), radius: holding ? 4 : 2, y: holding ? 2 : 1)
+                    .scaleEffect(holding ? 1.2 : 1)
+                    .offset(x: 1 + room * value)
+                    .animation(Motion.settle, value: holding)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        holding = true
+                        changed(level(at: drag.location.x, room: room))
+                    }
+                    .onEnded { drag in
+                        holding = false
+                        done(level(at: drag.location.x, room: room))
+                        caught = nil
+                    }
+            )
+        }
+        .frame(height: tall)
+        .accessibilityElement()
+        .accessibilityLabel("Strength")
+        .accessibilityValue(SpaceStrength(value).name)
+        .accessibilityAdjustableAction { direction in
+            let step = direction == .increment ? 0.05 : -0.05
+            done(SpaceStrength(value + step).level)
+        }
+    }
+
+    /// The level under the pointer, caught by a named one it's near.
+    private func level(at x: CGFloat, room: CGFloat) -> Double {
+        let raw = SpaceStrength(Double((x - 1 - knob / 2) / room)).level
+        let near = SpaceStrength.named.map(\.strength.level).first { abs($0 - raw) <= Self.catchWithin }
+        if near != caught {
+            if near != nil { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+            caught = near
+        }
+        return near ?? raw
     }
 }
 

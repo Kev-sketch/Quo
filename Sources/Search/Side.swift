@@ -1685,9 +1685,14 @@ private struct SideRow: View, Equatable {
             .padding(.leading, 10)
             .padding(.trailing, status || peeking ? 0 : 10)
             .frame(height: prefs.sideRow)
-            // Stop, under the pointer, on the row the agent is working in.
+            // The agent at work here: its three dots at the row's end, as an
+            // AI extension's group shows them; Stop in their place under the
+            // pointer.
             .overlay(alignment: .trailing) {
-                if hovering, tab.agentWorking, !editing { AgentRowStop().padding(.trailing, 4) }
+                if tab.agentWorking, !editing {
+                    if hovering { AgentRowStop().padding(.trailing, 4) }
+                    else { AgentWorkingDots().padding(.trailing, 10).transition(.opacity) }
+                }
             }
             .contentShape(Rectangle())
             .modifier(TabPress(enabled: interactive && !editing && !pickedAmongOthers, active: live, selected: $selectedOnPress, pressing: $pressed) {
@@ -1783,7 +1788,18 @@ private struct SideRow: View, Equatable {
         .animation(Motion.quick, value: tab.blockedPopups.isEmpty)
         .animation(Motion.quick, value: tab.translation == nil)
         .animation(Motion.quick, value: peeking)
-        .background { ground.animation(Motion.quick, value: live) }
+        .background {
+            ZStack {
+                ground.animation(Motion.quick, value: live)
+                // A coding agent at work in this tab: the wash and the light
+                // passing over that an AI extension's group heading has.
+                if tab.agentWorking {
+                    AgentGroupGround(working: true, hovering: hovering, dropping: false)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: tab.agentWorking)
+        }
         .overlay {
             if selected {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)

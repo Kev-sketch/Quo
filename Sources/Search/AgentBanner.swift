@@ -43,26 +43,16 @@ private struct AgentSessionBar: View {
     }
 }
 
-/// On the icon's corner of an agent's tab, the row's layout never changing
-/// for it: while the agent works there, a small dot in the accent colour;
-/// otherwise, for as long as the tab is open, a fainter hollow ring, so a
-/// tab an agent opened is always told from yours. Each ringed with the row's
-/// ground so it reads on any icon.
+/// On the icon's corner of a tab an agent opened, the row's layout never
+/// changing for it: a faint hollow ring for as long as the tab is open, so
+/// it's always told from yours, ringed with the row's ground so it reads on
+/// any icon. While the agent works in a tab the row itself says so, with
+/// the light passing over it and the three dots (SideRow).
 struct AgentMark: View {
     @ObservedObject var tab: Tab
 
     var body: some View {
-        if tab.agentWorking {
-            Circle()
-                .fill(Color.accentColor)
-                .frame(width: 6, height: 6)
-                .padding(1.5)
-                .background(Circle().fill(Palette.ground))
-                .offset(x: 3, y: 3)
-                .allowsHitTesting(false)
-                .help("A coding agent is working in this tab")
-                .transition(.opacity)
-        } else if tab.agent {
+        if tab.agent, !tab.agentWorking {
             Circle()
                 .strokeBorder(Palette.muted, lineWidth: 1)
                 .frame(width: 5.5, height: 5.5)

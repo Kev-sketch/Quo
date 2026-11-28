@@ -1,7 +1,8 @@
 import SwiftUI
 
-// While an agent is allowed in a window: a thin ring of light around the
-// whole stage, every page on it, turning slowly, brighter while the agent is
+// While an agent is allowed in a window: a thin ring of light around each
+// page on the stage that it opened or has worked in (yours stay plain),
+// turning slowly, brighter while the agent is
 // at work and resting while it's idle; and hanging from its top edge, like a
 // tab of the ring, what is using Quo and Stop. It takes the place of the
 // quiet line that was at the foot of the column and at the end of the
@@ -22,6 +23,8 @@ struct AgentRing: View {
     /// Where each page on the stage is, by tab, from its top-left, for
     /// the pointer to land where the agent clicked.
     var pages: () -> [Tab.ID: CGRect] = { [:] }
+    /// The same, as the stage lays them out, for the ring to follow.
+    var frames = AgentRingFrames()
     @ObservedObject private var agents = AgentControl.shared
 
     static let space = "AgentRing"
@@ -37,7 +40,7 @@ struct AgentRing: View {
     var body: some View {
         ZStack {
             if let session = agents.session, session.browser === browser {
-                AgentRingFace(session: session, corner: corner, onPillFrame: onPillFrame, pages: pages)
+                AgentRingFace(session: session, frames: frames, corner: corner, onPillFrame: onPillFrame, pages: pages)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -46,8 +49,19 @@ struct AgentRing: View {
     }
 }
 
+/// Where each page on the stage is, by tab, from the stage's top-left: set
+/// by the stage as it lays them out (PaneStage), so the ring moves with a
+/// switch of tab or a split.
+@MainActor
+final class AgentRingFrames: ObservableObject {
+    @Published var pages: [Tab.ID: CGRect] = [:] { didSet { AgentRingFrames.last = self } }
+    /// The stage laid out last, for the bench's `agents`.
+    static weak var last: AgentRingFrames?
+}
+
 private struct AgentRingFace: View {
     @ObservedObject var session: AgentSession
+    @ObservedObject var frames: AgentRingFrames
     let corner: CGFloat
     let onPillFrame: (CGRect) -> Void
     let pages: () -> [Tab.ID: CGRect]
@@ -55,11 +69,22 @@ private struct AgentRingFace: View {
 
     private var on: Bool { session.consent.state == .allowed }
 
+    /// The pages on the stage the agent opened or has worked in.
+    private var ringed: [(key: Tab.ID, value: CGRect)] {
+        frames.pages.filter { session.rings($0.key) && $0.value.width > 0 && $0.value.height > 0 }
+            .sorted { $0.value.minX < $1.value.minX }
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             if on {
-                AgentGlow(corner: corner, busy: session.busy)
-                    .transition(.opacity)
+                // Round the agent's pages only, each on its own.
+                ForEach(ringed, id: \.key) { _, page in
+                    AgentGlow(corner: corner, busy: session.busy)
+                        .frame(width: page.width, height: page.height)
+                        .position(x: page.midX, y: page.midY)
+                        .transition(.opacity)
+                }
                 AgentPointerView(client: session.client, pointer: agents.pointer, pages: pages)
                 AgentPill(line: session.justAdmitted ? AgentWords.admitted(session) : AgentWords.line(session),
                           auto: session.auto && !session.justAdmitted, busy: session.busy,
@@ -78,6 +103,7 @@ private struct AgentRingFace: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .coordinateSpace(.named(AgentRing.space))
         .animation(Motion.settle, value: on)
+        .animation(Motion.quick, value: ringed.map(\.key))
         .animation(.easeInOut(duration: 0.6), value: session.busy)
     }
 }

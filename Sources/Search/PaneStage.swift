@@ -131,7 +131,7 @@ final class PaneStage: NSView {
             return
         }
         if agentRing == nil {
-            let host = AgentRingHost(rootView: AgentRing(browser: browser))
+            let host = AgentRingHost(rootView: AgentRing(browser: browser, frames: agentFrames))
             host.sizingOptions = []
             agentRing = host
             addSubview(host, positioned: .above, relativeTo: nil)
@@ -140,13 +140,16 @@ final class PaneStage: NSView {
         host.wired = true
         host.rootView = AgentRing(browser: browser, corner: corner,
                                   onPillFrame: { [weak host] in host?.pill = $0 },
-                                  pages: { [weak self] in self?.pageFrames ?? [:] })
+                                  pages: { [weak self] in self?.pageFrames ?? [:] },
+                                  frames: agentFrames)
         needsLayout = true
     }
 
     /// Where each page on the stage is, by tab, from the stage's top-left:
     /// for the agent's pointer (AgentRing), which lands where it clicked.
     fileprivate(set) var pageFrames: [Tab.ID: CGRect] = [:]
+    /// The same for the ring, which draws round the agent's pages only.
+    private let agentFrames = AgentRingFrames()
 
     private var accountList: AccountHost?
     private var accountsFor: Tab.ID?
@@ -518,6 +521,13 @@ final class PaneStage: NSView {
         var now: [Tab.ID: CGRect] = [:]
         for (index, tab) in tabs.enumerated() where shown(index) { now[tab.id] = frames[index] }
         pageFrames = now
+        if agentRing != nil, agentFrames.pages != now {
+            // Told after layout, not during it.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.agentFrames.pages != self.pageFrames else { return }
+                self.agentFrames.pages = self.pageFrames
+            }
+        }
         // While a divider is held, kept for dividerMoved, which tells
         // SwiftUI only when it draws one of the pages.
         guard live == nil else { held = now; return }

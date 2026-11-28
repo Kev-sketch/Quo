@@ -212,6 +212,43 @@ final class SpaceGradientTests: XCTestCase {
         XCTAssertEqual(back, space)
     }
 
+    /// The slider's levels: the three named ones written as their names, as
+    /// a Quo from before reads them; one between as a number, which reads
+    /// back exactly and which a Quo from before takes for Subtle.
+    func testAStrengthBetweenTheNamedOnesIsANumber() throws {
+        var space = Space(id: UUID(), name: "Studio", colour: 3)
+        space.strength = SpaceStrength(0.12)
+        let text = String(decoding: try JSONEncoder().encode(space), as: UTF8.self)
+        XCTAssertTrue(text.contains(#""strength":0.12"#), text)
+        XCTAssertEqual(try JSONDecoder().decode(Space.self, from: Data(text.utf8)).strength, SpaceStrength(0.12))
+        space.strength = .rich
+        XCTAssertTrue(String(decoding: try JSONEncoder().encode(space), as: UTF8.self).contains(#""strength":"rich""#))
+        XCTAssertEqual(SpaceStrength(0.3), .subtle)
+        XCTAssertEqual(SpaceStrength(0.12).name, "12%")
+        XCTAssertEqual(SpaceStrength(2).level, 1)
+        XCTAssertEqual(SpaceStrength(-1).level, 0)
+        // Synced between Macs as a level too.
+        XCTAssertEqual(SyncItems.strength("0.12"), SpaceStrength(0.12))
+        XCTAssertEqual(SyncItems.strength(#""vivid""#), .vivid)
+        XCTAssertNil(SyncItems.strength(#""loud""#))
+    }
+
+    /// The least strength is a touch of colour, under Subtle and over none,
+    /// and each step up carries more colour.
+    func testStrengthGrowsFromATouch() {
+        for dark in [false, true] {
+            let least = SpaceStrength(0).opacity(dark: dark)
+            XCTAssertGreaterThan(least, 0)
+            XCTAssertLessThan(least, SpaceStrength.subtle.opacity(dark: dark) * 0.5)
+            var last = -1.0
+            for level in stride(from: 0.0, through: 1.0, by: 0.05) {
+                let now = SpaceStrength(level).opacity(dark: dark)
+                XCTAssertGreaterThan(now, last, "\(level)")
+                last = now
+            }
+        }
+    }
+
     /// A strength that doesn't read — damaged, or one a newer Search adds —
     /// is Subtle, never the end of the list.
     func testADamagedStrengthNeverCostsTheList() throws {
@@ -311,7 +348,8 @@ final class SpaceGradientTests: XCTestCase {
             (0.955, 0.09, 0.4241, 0.0628, 0.0419, 0.55, false), (1.0, 0.09, 0.45, 0.063, 0.035, 0.55, false),
             (0.075, 0.93, 0.5459, 0.0865, 0.0595, 0.58, true), (0.11, 0.93, 0.5281, 0.073, 0.045, 0.58, true),
         ]
-        for strength in [SpaceStrength.rich, .vivid] {
+        // Every level the slider has, every tenth, from barely there to Vivid.
+        for strength in stride(from: 0.0, through: 1.0, by: 0.1).map(SpaceStrength.init) + [.rich, .vivid] {
             for (ground, ink, quiet, live, hover, opaqueQuiet, dark) in grounds {
                 let shade = dark ? 1.0 : 0.0
                 let g = (ground, ground, ground)

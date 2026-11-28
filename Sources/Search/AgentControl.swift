@@ -431,6 +431,11 @@ final class AgentSession: ObservableObject, Identifiable {
     var pages: [String: Tab.ID] = [:]
     /// The tabs it opened, and the ones those opened.
     var own: Set<Tab.ID> = []
+    /// Every tab it has worked in while connected: its ring goes round
+    /// these pages, and only these (AgentRing).
+    @Published fileprivate(set) var worked: Set<Tab.ID> = []
+    /// The pages its ring goes round: the ones it opened or worked in.
+    func rings(_ tab: Tab.ID) -> Bool { worked.contains(tab) || own.contains(tab) }
     /// p1 → the number of its last read.
     var snaps: [String: Int] = [:]
     private var counter = 0
@@ -1043,6 +1048,7 @@ final class AgentControl: ObservableObject {
         if let before = session.workingOn, before !== tab { before.agentWorking = false }
         session.workingOn = tab
         if let tab, !tab.agentWorking { tab.agentWorking = true }
+        if let tab, !session.worked.contains(tab.id) { session.worked.insert(tab.id) }
     }
 
     /// The bench's, in a test run: shorter waits for idle and letting go.
@@ -1078,6 +1084,11 @@ final class AgentControl: ObservableObject {
                 "alwaysDrawn": alwaysBox?.window != nil, "busy": session.busy,
                 "pillDrawn": stopButton?.window != nil, "overPage": stopOverPage,
                 "workingOn": session.workingOn.map { Bench.short($0) } ?? "", "marked": marked,
+                // The pages on the stage its ring goes round, and every page there.
+                "ringed": (AgentRingFrames.last?.pages.keys).map { ids in
+                    Browsers.all.flatMap(\.tabs).filter { ids.contains($0.id) && session.rings($0.id) }.map { Bench.short($0) } } ?? [],
+                "staged": (AgentRingFrames.last?.pages.keys).map { ids in
+                    Browsers.all.flatMap(\.tabs).filter { ids.contains($0.id) }.map { Bench.short($0) } } ?? [],
                 "pointer": pointer.flatMap { point in Browsers.all.flatMap(\.tabs).first { $0.id == point.tab } .map {
                     ["tab": Bench.short($0), "x": Double(point.at.x), "y": Double(point.at.y)] as [String: Any] } } ?? [:],
                 "launcher": session.launcher.map { ["path": $0.path, "identifier": $0.identifier, "team": $0.team,

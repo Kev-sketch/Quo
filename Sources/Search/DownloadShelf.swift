@@ -157,8 +157,6 @@ private struct RunningCard: View {
     @ObservedObject var entry: FetchEntry
     let height: CGFloat
     @State private var hovering = false
-    /// When it began, and how much was in then, for the time left.
-    @State private var began = Date()
     /// Three seconds in with nothing yet.
     @State private var waited = false
 
@@ -177,10 +175,7 @@ private struct RunningCard: View {
                 if entry.state == .downloading || entry.state == .resuming {
                     Bar(fraction: entry.fraction)
                 }
-                Text(line)
-                    .font(.system(size: roomy ? 11.5 : 10.5).monospacedDigit())
-                    .foregroundStyle(entry.state == .failed ? Palette.unsafe : Palette.muted)
-                    .lineLimit(1)
+                lineText
                     .contentTransition(.numericText())
             }
             Spacer(minLength: 0)
@@ -223,28 +218,48 @@ private struct RunningCard: View {
         }
     }
 
-    /// "12.3 of 48 MB · 2 min left", or as much of it as is known.
-    private var line: String {
+    /// "12.3 of 48 MB · 4.1 MB/s · 2 min left", or as much of it as is
+    /// known; in a narrow column the time left goes first, then the speed.
+    @ViewBuilder
+    private var lineText: some View {
+        let parts = line
+        if parts.count > 1 {
+            ViewThatFits(in: .horizontal) {
+                ForEach(Array(stride(from: parts.count, through: 1, by: -1)), id: \.self) { n in
+                    lineLabel(parts.prefix(n).joined(separator: " · "))
+                }
+            }
+        } else {
+            lineLabel(parts.first ?? "").truncationMode(.tail)
+        }
+    }
+
+    private func lineLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: roomy ? 11.5 : 10.5).monospacedDigit())
+            .foregroundStyle(entry.state == .failed ? Palette.unsafe : Palette.muted)
+            .lineLimit(1)
+    }
+
+    /// The line's parts, most wanted first.
+    private var line: [String] {
         switch entry.state {
-        case .paused: return "Paused · " + size(entry.completedBytes)
-        case .pausing: return entry.stopping
-        case .failed: return entry.errorDescription ?? "Failed"
-        case .resuming: return "Resuming…"
+        case .paused: return ["Paused · " + size(entry.completedBytes)]
+        case .pausing: return [entry.stopping]
+        case .failed: return [entry.errorDescription ?? "Failed"]
+        case .resuming: return ["Resuming…"]
         case .downloading:
             guard entry.totalBytes > 0 else {
-                if entry.completedBytes > 0 { return size(entry.completedBytes) + " so far" }
+                if entry.completedBytes > 0 {
+                    return [size(entry.completedBytes) + " so far", entry.speedNow].compactMap { $0 }
+                }
                 // Nothing in yet: a site still making the file (a folder
                 // zipped on the server) says so after a moment.
-                return waited ? "Waiting for the site…" : "Starting…"
+                return [waited ? "Waiting for the site…" : "Starting…"]
             }
-            var text = "\(number(entry.completedBytes, like: entry.totalBytes)) of \(size(entry.totalBytes))"
-            let spent = Date().timeIntervalSince(began)
-            if entry.completedBytes > 0, spent > 2 {
-                let rate = Double(entry.completedBytes) / spent
-                let left = Double(entry.totalBytes - entry.completedBytes) / max(rate, 1)
-                text += " · " + remaining(left)
-            }
-            return text
+            let count = "\(number(entry.completedBytes, like: entry.totalBytes)) of \(size(entry.totalBytes))"
+            if entry.stalled { return [count, "Stalled"] }
+            return [count, entry.speedNow, entry.timeLeft].compactMap { $0 }
         }
     }
 
@@ -262,12 +277,6 @@ private struct RunningCard: View {
         style.allowedUnits = whole.string(fromByteCount: total).hasSuffix("GB") ? .useGB
             : whole.string(fromByteCount: total).hasSuffix("MB") ? .useMB : .useKB
         return style.string(fromByteCount: bytes)
-    }
-
-    private func remaining(_ seconds: Double) -> String {
-        if seconds < 60 { return "\(max(1, Int(seconds.rounded()))) s left" }
-        if seconds < 3600 { return "\(Int((seconds / 60).rounded())) min left" }
-        return "\(Int((seconds / 3600).rounded())) h left"
     }
 }
 

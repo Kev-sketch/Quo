@@ -506,6 +506,11 @@ struct DownloadsPanel: View {
             return "\(received) of \(total)"
         }
 
+        /// The speed and time left after the sizes, while it's coming in.
+        private var pace: String {
+            [entry.speedNow, entry.timeLeft].compactMap { $0 }.map { " · " + $0 }.joined()
+        }
+
         private var stateLabel: String {
             switch entry.state {
             case .downloading: return entry.stalled ? "Stalled" : "Downloading"
@@ -549,7 +554,7 @@ struct DownloadsPanel: View {
                                 }
                                 .frame(width: 68, height: 3)
                         }
-                        Text("\(stateLabel) · \(bytes)")
+                        Text("\(stateLabel) · \(bytes)\(pace)")
                             .font(.system(size: roomy ? 12.5 : 11.5))
                             .foregroundStyle(Palette.muted)
                             .monospacedDigit()
