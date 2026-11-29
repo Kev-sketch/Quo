@@ -159,7 +159,10 @@ enum SidebarDefault {
                               // Arc's mini player, Boosts, Capture and Air
                               // Traffic Control (26 Nov 2026): each only adds
                               // a control or a menu item until it is used.
-                              "sidebar.player", "sites.styles", "pages.capture", "spaces.links"]
+                              "sidebar.player", "sites.styles", "pages.capture", "spaces.links",
+                              // Pages bouncing at their ends, as Safari and
+                              // Arc's do (29 Nov 2026).
+                              "pages.bounce"]
 
     static func settleFresh(_ key: String, _ store: UserDefaults, testing: Bool, ranBefore: Bool) {
         let settled = key + ".settled"
@@ -658,6 +661,22 @@ final class Preferences: ObservableObject {
     /// Quo's own sign-in filling, strong passwords, saving, Apple Passwords
     /// and cards step aside, so two lists never hang from one box. On unless
     /// turned off.
+    /// The new tab's cards (SpaceHome): the sites you visit most, and the
+    /// tabs you closed, each to be put away and brought back; and the
+    /// sites taken out of Most visited, by host.
+    @Published var homeShowsSites: Bool {
+        didSet { store.set(homeShowsSites, forKey: "home.sites") }
+    }
+    @Published var homeShowsClosed: Bool {
+        didSet { store.set(homeShowsClosed, forKey: "home.closed") }
+    }
+    @Published var homeHiddenSites: [String] {
+        didSet { store.set(homeHiddenSites, forKey: "home.hidden") }
+    }
+    /// Pop-up ads riding on a click, and tab-unders, stopped (PopupAds).
+    @Published var blocksPopupAds: Bool {
+        didSet { store.set(blocksPopupAds, forKey: "popups.ads") }
+    }
     @Published var yieldsToPasswordManager: Bool {
         didSet { store.set(yieldsToPasswordManager, forKey: "passwords.yield") }
     }
@@ -1358,6 +1377,10 @@ final class Preferences: ObservableObject {
         asksWhereToSave = store.bool(forKey: "downloads.ask")
         savesPasswords = store.object(forKey: "passwords.save") as? Bool ?? true
         yieldsToPasswordManager = store.object(forKey: "passwords.yield") as? Bool ?? true
+        blocksPopupAds = store.object(forKey: "popups.ads") as? Bool ?? true
+        homeShowsSites = store.object(forKey: "home.sites") as? Bool ?? true
+        homeShowsClosed = store.object(forKey: "home.closed") as? Bool ?? true
+        homeHiddenSites = store.stringArray(forKey: "home.hidden") ?? []
         fillsPasswords = store.object(forKey: "passwords.fill") as? Bool ?? true
         applePasswords = store.bool(forKey: "passwords.apple")
         let contacts = store.bool(forKey: "contacts.fill")
@@ -1446,7 +1469,7 @@ final class Preferences: ObservableObject {
         let scrolls = store.bool(forKey: "autoscroll")
         autoScroll = scrolls
         AutoScroll.on = scrolls
-        let bouncing = store.bool(forKey: "pages.bounce")
+        let bouncing = SidebarDefault.onWhenFresh("pages.bounce", store, testing: Store.testing)
         bounces = bouncing
         Swipe.bounces = bouncing
         let smooth = store.object(forKey: "scroll.smoothWheel") as? Bool ?? true
@@ -1539,7 +1562,7 @@ final class Preferences: ObservableObject {
             .flatMap { Preferences.sidePanelWidths.contains($0) ? $0 : nil }, or: 380)
         take(\.cards, "layout.cards", store.object(forKey: "layout.cards") as? Bool, or: true)
         take(\.cardsInFullScreen, store.bool(forKey: "layout.cardsFullScreen"))
-        take(\.bounces, store.bool(forKey: "pages.bounce"))
+        take(\.bounces, SidebarDefault.onWhenFresh("pages.bounce", store, testing: Store.testing))
         Swipe.bounces = bounces
         take(\.smoothWheel, "scroll.smoothWheel", store.object(forKey: "scroll.smoothWheel") as? Bool, or: true)
         SmoothWheel.on = smoothWheel

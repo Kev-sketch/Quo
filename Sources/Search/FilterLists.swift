@@ -40,7 +40,10 @@ final class FilterLists: ObservableObject {
         var nearLimit: Bool { (rules ?? 0) >= FilterList.limit * 9 / 10 }
     }
 
-    @Published private(set) var sources: [Source]
+    @Published private(set) var sources: [Source] {
+        // The lists' pop-up ad servers, read again (PopupAds).
+        didSet { PopupAds.reload(sources) }
+    }
     /// The ones being fetched, converted or compiled right now.
     @Published private(set) var working: Set<UUID> = []
     /// Compiled, by source. A list keeps its last good version here while a
@@ -60,6 +63,7 @@ final class FilterLists: ObservableObject {
     /// lost it; then the clock that keeps them fresh.
     func start() {
         guard clock == nil else { return }
+        PopupAds.reload(sources)
         for source in sources where source.on { restore(source) }
         clock = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { _ in
             MainActor.assumeIsolated { FilterLists.shared.refreshDue() }

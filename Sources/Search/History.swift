@@ -541,13 +541,16 @@ final class History: ObservableObject {
     /// The sites visited most, often and lately, one tile each: every page
     /// of a site counts towards it, as `frecency` weighs them, a month-old
     /// visit about a third of a fresh one. Web sites only.
-    func mostVisited(limit: Int = 8, now: Date = Date()) -> [Site] {
+    /// `hiding`: sites taken out of the new tab's list, by host (without
+    /// www.), and the next ones come up in their place.
+    func mostVisited(limit: Int = 8, hiding: Set<String> = [], now: Date = Date()) -> [Site] {
         var scores: [String: (score: Double, scheme: String)] = [:]
         var named: [String: (score: Double, title: String)] = [:]
         for visit in visits.values {
             guard let url = URL(string: visit.url), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
                   var host = url.host()?.lowercased(), !host.isEmpty, host != "localhost", !host.hasPrefix("127.") else { continue }
             if host.hasPrefix("www.") { host = String(host.dropFirst(4)) }
+            if hiding.contains(host) { continue }
             let score = History.score(visit, now: now)
             let had = scores[host]
             // https if any page of it was: the front page is opened that way.

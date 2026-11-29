@@ -936,6 +936,8 @@ struct SettingsPanel: View {
         case "pins.commandNewTab": Switch(on: $prefs.pinCommandOpensTab)
         case "newtab.floating": Switch(on: $prefs.floatingNewTab)
         case "newtab.recent": Switch(on: $prefs.recentInNewTab)
+        case "home.sites": Switch(on: $prefs.homeShowsSites)
+        case "home.closed": Switch(on: $prefs.homeShowsClosed)
         case "commandbar": Switch(on: $prefs.commandBar)
         case "start.fresh": Switch(on: $prefs.startsFresh)
         case "note.sharedpins", "note.pinback": Always()
@@ -985,6 +987,7 @@ struct SettingsPanel: View {
             }
         case "sites.keep": Switch(on: Binding(get: { !prefs.keepsSignIns }, set: { prefs.keepsSignIns = !$0 }))
         case "privacy.clickIDs": Switch(on: $prefs.removesClickIDs)
+        case "popups.ads": Switch(on: $prefs.blocksPopupAds)
         case "privacy.gpc": Switch(on: $prefs.sendsPrivacySignal)
         case "privacy.telemetry": Switch(on: $prefs.sharesUsage)
         case "notifications.ask": Switch(on: $prefs.siteNotifications)

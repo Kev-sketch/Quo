@@ -763,6 +763,12 @@ final class Tab: ObservableObject, Identifiable {
     private let middles = MiddleRelay()
     private let dusk = DuskRelay()
     var popupGesture = PopupGesture()
+    /// What the last press of the pointer landed on (PopupAds).
+    var clickSeen: PopupAds.Click?
+    /// When a click of yours last opened a tab from this one, and the link
+    /// it was on: the page sending itself elsewhere just after is a
+    /// tab-under (PopupAds.tabUnder).
+    var openedOnClick: (time: TimeInterval, link: URL?)?
     /// Windows this page asked for and was refused, newest last, a few at
     /// most: the quiet sign beside its title offers them (BlockedPopups.swift).
     /// Gone with the page.

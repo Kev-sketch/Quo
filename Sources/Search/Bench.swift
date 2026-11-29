@@ -2660,6 +2660,7 @@ final class Bench {
             case "fresh": sample = .init(now: now)
             default: break
             }
+            sample.hovered = request["hovered"] as? String
             let m = FieldMeasures(roomy: browser.prefs.roomyTabs)
             let wide: CGFloat = min(browser.prefs.roomyTabs ? 880 : 840, 1200 - 96)
             let lift: CGFloat = max(60, 780 * 0.4 - 60)
@@ -3925,6 +3926,18 @@ final class Bench {
                  "working": browser.tabs(in: group.id).contains { AgentActivity.shared.working.contains($0.id) }] as [String: Any]
             }, "nested": Bench.lastNest, "row": browser.tabs.map(Bench.short), "shown": browser.shownTabs.map(Bench.short),
                "active": browser.activeID.map { id in browser.tabs.first { $0.id == id }.map(Bench.short) ?? "" } ?? ""])
+
+        case "popupads":
+            // Pop-up ads on clicks (PopupAds): "hosts" taken as a filter
+            // list's pop-up servers; "on" the setting; the last one stopped,
+            // and why, read and cleared. Test runs only.
+            guard Store.testing else { answer(["error": "popupads only works on a --test run"]); return }
+            if let hosts = request["hosts"] as? [String] { PopupAds.benchHosts = Set(hosts) }
+            if let on = request["on"] as? Bool { browser.prefs.blocksPopupAds = on }
+            let last = PopupAds.last?.rawValue ?? ""
+            PopupAds.last = nil
+            answer(["last": last, "on": browser.prefs.blocksPopupAds,
+                    "listed": PopupAds.hosts.count + PopupAds.benchHosts.count])
 
         case "fetches":
             // The downloads under way and what their rows say (speed, time

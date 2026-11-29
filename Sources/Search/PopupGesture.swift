@@ -55,6 +55,12 @@ struct PopupGesture {
         return true
     }
 
+    /// The window this interaction was spent on was an ad, stopped
+    /// (PopupAds): the click is the link's again, for a window of its own.
+    mutating func refund() {
+        consumed = false
+    }
+
     /// Whether a refused window came from an interaction that already
     /// had its one: a second window for the same click, or a page's own
     /// beside the tab Search opened for a ⌘-click (see claim()). That one
@@ -169,9 +175,31 @@ final class PopupGestureRelay: NSObject, WKScriptMessageHandler {
         // Enter can produce trusted clicks while held; those clicks have no
         // repeat flag. The initial keydown already supplied their one grant.
         if (e.type === 'click' && e.detail === 0 && keys.size) return;
-        window.webkit.messageHandlers.officePopupGesture.postMessage(
-          e.type === 'click' ? 'click' : e.type === 'contextmenu' ? 'menu'
-            : e.type === 'mousedown' && e.button === 1 ? 'middle' : 'input');
+        const kind = e.type === 'click' ? 'click' : e.type === 'contextmenu' ? 'menu'
+            : e.type === 'mousedown' && e.button === 1 ? 'middle' : 'input';
+        // What a press of the pointer landed on, for telling a pop-up ad
+        // riding on the click from a window the click was for (PopupAds).
+        const seen = e.type === 'mousedown' || e.type === 'click' ? under(e) : null;
+        window.webkit.messageHandlers.officePopupGesture.postMessage(seen ? Object.assign({ kind }, seen) : kind);
+      }
+      function under(e) {
+        try {
+          const el = e.target instanceof Element ? e.target : null;
+          if (!el) return null;
+          const a = el.closest('a[href]');
+          if (a) return { link: a.href, target: (a.getAttribute('target') || '').toLowerCase() };
+          const meant = el.closest('button, input, select, textarea, label, summary, video, audio, [role=button], [role=link], [onclick], [contenteditable]');
+          const style = getComputedStyle(el);
+          const pointing = style.cursor === 'pointer';
+          // A layer over most of the window that shows nothing: the first
+          // click caught on its way to the page.
+          const box = el.getBoundingClientRect();
+          const big = box.width * box.height >= innerWidth * innerHeight * 0.5;
+          const placed = style.position === 'fixed' || style.position === 'absolute';
+          const clear = parseFloat(style.opacity) < 0.1
+            || (style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.backgroundImage === 'none' && !el.textContent.trim() && !el.querySelector('img, video, canvas, svg'));
+          return { inert: !meant && !pointing, cover: big && placed && clear && !meant };
+        } catch (_) { return null; }
       }
       addEventListener('mousedown', note, true);
       addEventListener('keydown', note, true);
@@ -197,10 +225,18 @@ final class PopupGestureRelay: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let kind = message.body as? String, ["input", "middle", "click", "menu"].contains(kind) else { return }
+        let fields = message.body as? [String: Any]
+        guard let kind = (fields?["kind"] ?? message.body) as? String, ["input", "middle", "click", "menu"].contains(kind) else { return }
         MainActor.assumeIsolated {
             guard let webView = message.webView, let tab = Self.tab(for: webView) else { return }
             tab.popupGesture.record(origin: PopupGesture.origin(message.frameInfo), kind: kind)
+            // What the pointer landed on, for PopupAds.
+            if let fields {
+                tab.clickSeen = PopupAds.Click(link: (fields["link"] as? String).flatMap(URL.init(string:)),
+                                               target: fields["target"] as? String ?? "",
+                                               inert: fields["inert"] as? Bool ?? false,
+                                               cover: fields["cover"] as? Bool ?? false)
+            }
         }
     }
 }

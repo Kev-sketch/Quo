@@ -104,6 +104,8 @@ struct SpaceHomeHeader: View {
 struct SpaceHomeBelow: View {
     @ObservedObject var browser: Browser
     @ObservedObject private var meetings = Meetings.shared
+    /// Which cards show, and the sites taken out of Most visited.
+    @ObservedObject private var prefs: Preferences
     let width: CGFloat
     /// What to show instead of looking it up: the bench's pictures.
     var sample: Sample?
@@ -119,16 +121,25 @@ struct SpaceHomeBelow: View {
         var meeting: Meetings.Meeting?
         var now = Date()
         var calendar = true
+        /// The row under the pointer, for a picture of one ("site:github.com").
+        var hovered: String?
     }
 
     init(browser: Browser, width: CGFloat, sample: Sample? = nil) {
         self.browser = browser
         self.width = width
         self.sample = sample
+        _prefs = ObservedObject(wrappedValue: browser.prefs)
     }
 
-    private var sites: [History.Site] { sample?.sites ?? browser.history.mostVisited(limit: 8) }
-    private var closed: [Browser.Ghost] { sample?.closed ?? Array(browser.recentlyClosed.prefix(3)) }
+    private var sites: [History.Site] {
+        sample?.sites ?? browser.history.mostVisited(limit: 8, hiding: Set(prefs.homeHiddenSites))
+    }
+    private var closed: [Browser.Ghost] {
+        sample?.closed ?? (prefs.homeShowsClosed ? Array(browser.recentlyClosed.prefix(3)) : [])
+    }
+    /// Most visited, unless put away (its card's menu, or Settings).
+    private var showsSites: Bool { sample != nil || prefs.homeShowsSites }
     private var now: Date { sample?.now ?? meetings.now }
     private var calendar: Bool { sample?.calendar ?? (meetings.access == .granted) }
     /// The next meeting today, on now or to come and not put away; only
@@ -142,15 +153,19 @@ struct SpaceHomeBelow: View {
     }
 
     var body: some View {
-        let sites = self.sites, closed = self.closed, meeting = self.meeting
+        let sites = self.sites, closed = self.closed, meeting = self.meeting, showsSites = self.showsSites
         let right = meeting != nil || !closed.isEmpty
         let half = (width - 16) / 2
         Group {
-            if sites.isEmpty, !right {
+            if !showsSites, !right {
+                // Every card put away: the field alone.
+                EmptyView()
+            } else if showsSites, sites.isEmpty, prefs.homeHiddenSites.isEmpty, !right {
                 fresh
             } else {
                 HStack(alignment: .top, spacing: 16) {
-                    HomeCard("Most visited") {
+                    if showsSites {
+                    HomeCard("Most visited", menu: sitesMenu) {
                         if sites.isEmpty {
                             Text("Sites you come back to show up here after a day or two.")
                                 .font(.system(size: 13))
@@ -163,25 +178,48 @@ struct SpaceHomeBelow: View {
                         }
                     }
                     .frame(width: right ? half : width)
+                    }
                     if right {
                         VStack(spacing: 16) {
                             if let meeting { MeetingCard(meeting: meeting, now: now, browser: browser) }
                             if !closed.isEmpty {
-                                HomeCard("Pick up where you left off") {
+                                HomeCard("Pick up where you left off", menu: [
+                                    .init("Hide Pick Up Where You Left Off") { withAnimation(Motion.settle) { prefs.homeShowsClosed = false } },
+                                ]) {
                                     VStack(spacing: 0) {
                                         ForEach(closed) { ghost in closedRow(ghost) }
                                     }
                                 }
                             }
                         }
-                        .frame(width: half)
+                        .frame(width: showsSites ? half : width)
                     }
                 }
             }
         }
         .frame(width: width, alignment: .leading)
         .modifier(HomeEntrance())
-        .onAppear { if sample == nil, meetings.access == .granted { meetings.watch() } }
+        .onAppear {
+            if let shown = sample?.hovered { hovered = shown }
+            if sample == nil, meetings.access == .granted { meetings.watch() }
+        }
+    }
+
+    /// Most visited's own menu: the sites taken out back, or the card away.
+    private var sitesMenu: [HomeCardAction] {
+        let hidden = prefs.homeHiddenSites.count
+        return [
+            .init(hidden == 0 ? "Show Removed Sites Again" : "Show \(hidden) Removed Site\(hidden == 1 ? "" : "s") Again",
+                  disabled: hidden == 0) { withAnimation(Motion.settle) { prefs.homeHiddenSites = [] } },
+            .init("Hide Most Visited") { withAnimation(Motion.settle) { prefs.homeShowsSites = false } },
+        ]
+    }
+
+    /// A site out of Most visited for good; the next one comes up.
+    private func remove(_ site: History.Site) {
+        guard sample == nil, !prefs.homeHiddenSites.contains(site.host) else { return }
+        hovered = nil
+        withAnimation(Motion.settle) { prefs.homeHiddenSites.append(site.host) }
     }
 
     /// A space with nothing yet: what will show up here, and the way to
@@ -220,9 +258,20 @@ struct SpaceHomeBelow: View {
                     ForEach(sites[(row * columns)..<min(row * columns + columns, sites.count)]) { site in
                         HomeRow(id: "site:" + site.host, hovered: $hovered, ground: ground,
                                 icon: Favicons.shared.cached(for: site.url), letter: site.name,
-                                title: site.name, note: site.host, roomy: browser.prefs.roomyTabs) { go(site.url) }
+                                title: site.name, note: site.host, roomy: browser.prefs.roomyTabs,
+                                remove: { remove(site) }, removeHelp: "Remove from Most Visited") { go(site.url) }
                             .frame(width: each)
                             .help(site.url.absoluteString)
+                            .contextMenu {
+                                Button("Open in New Tab") { browser.open(site.url, foreground: false) }
+                                Button("Copy Address") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(site.url.absoluteString, forType: .string)
+                                }
+                                Divider()
+                                Button("Remove from Most Visited") { remove(site) }
+                            }
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
                 }
             }
@@ -281,30 +330,77 @@ private struct HomeCardGround: ViewModifier {
 }
 
 /// A titled card of rows.
+/// One thing a card's menu does.
+struct HomeCardAction {
+    let title: String
+    var disabled = false
+    let run: () -> Void
+
+    init(_ title: String, disabled: Bool = false, run: @escaping () -> Void) {
+        self.title = title
+        self.disabled = disabled
+        self.run = run
+    }
+}
+
 private struct HomeCard<Content: View>: View {
     let title: String
+    var menu: [HomeCardAction] = []
     let content: Content
+    @State private var hovering = false
 
-    init(_ title: String, @ViewBuilder content: () -> Content) {
+    init(_ title: String, menu: [HomeCardAction] = [], @ViewBuilder content: () -> Content) {
         self.title = title
+        self.menu = menu
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Palette.muted)
-                .padding(.horizontal, 10)
-                .frame(height: 20, alignment: .bottom)
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.muted)
+                Spacer(minLength: 0)
+                if !menu.isEmpty {
+                    // The card's own menu: shown under the pointer, there
+                    // for VoiceOver and the keys always.
+                    Menu {
+                        actions
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Palette.muted)
+                            .frame(width: 24, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .opacity(hovering ? 1 : 0)
+                    .help("\(title) options")
+                    .accessibilityLabel("\(title) options")
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 20, alignment: .bottom)
             content
         }
         .padding(.top, 14)
         .padding([.horizontal, .bottom], 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(HomeCardGround(lit: false))
+        .contextMenu { if !menu.isEmpty { actions } }
+        .onHover { on in withAnimation(Motion.quick) { hovering = on } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        ForEach(menu.indices, id: \.self) { at in
+            Button(menu[at].title, action: menu[at].run).disabled(menu[at].disabled)
+        }
     }
 }
 
@@ -417,7 +513,12 @@ private struct HomeRow: View {
     /// The note is short and must read whole ("now", "12m"): the title is
     /// cut first. A site's address, the other kind, gives way to the title.
     var keepsNote = false
+    /// Taken out with an ✕ that takes the note's place under the pointer.
+    var remove: (() -> Void)? = nil
+    var removeHelp = "Remove"
     let open: () -> Void
+
+    private var removing: Bool { remove != nil && hovered == id }
 
     var body: some View {
         Button(action: open) {
@@ -437,6 +538,7 @@ private struct HomeRow: View {
                         .truncationMode(.middle)
                         .fixedSize(horizontal: keepsNote, vertical: false)
                         .layoutPriority(keepsNote ? 2 : 0)
+                        .opacity(removing ? 0 : 1)
                 }
             }
             .padding(.horizontal, 10)
@@ -451,6 +553,23 @@ private struct HomeRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
+        .overlay(alignment: .trailing) {
+            if removing, let remove {
+                Button(action: remove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                        .frame(width: 22, height: 22)
+                        .background(Palette.ink.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .padding(.trailing, 9)
+                .help(removeHelp)
+                .accessibilityLabel(removeHelp)
+                .transition(.opacity)
+            }
+        }
         .onHover { on in
             if on {
                 withAnimation(Motion.glide) { hovered = id }

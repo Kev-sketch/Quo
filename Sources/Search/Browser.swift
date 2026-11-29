@@ -8748,6 +8748,20 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             return
         }
 
+        // A tab-under (PopupAds.swift): the page sending itself to another
+        // site by script just after your click opened a tab from it. It stays
+        // where it was, and the address waits in the tab's sign.
+        if prefs.blocksPopupAds, action.navigationType == .other, action.targetFrame?.isMainFrame == true,
+           let tab = tab(for: webView), !tab.agent,
+           PopupAds.tabUnder(to: url, from: tab.committed ?? webView.url, opened: tab.openedOnClick, click: tab.clickSeen) {
+            // Kept for its few seconds: a site that tries again is stopped again.
+            tab.noteBlocked(url)
+            PopupAds.last = .tabUnder
+            announce("Kept this page from swapping itself for an ad")
+            decisionHandler(.cancel)
+            return
+        }
+
         // 0.0.0.0, as a dev server prints it: this Mac, as localhost (see
         // Address.reachable). Only the page itself; a frame goes nowhere.
         if action.targetFrame?.isMainFrame == true, let local = Address.reachable(url) {
@@ -9055,6 +9069,32 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
                 return nil
             }
         }
+        // A pop-up ad riding on the click (PopupAds.swift): stopped, kept in
+        // the tab's sign, and the click left for the link's own window.
+        let sized = windowFeatures.width != nil || windowFeatures.height != nil
+            || windowFeatures.toolbarsVisibility?.boolValue == false
+        if prefs.blocksPopupAds, !opener.agent,
+           let reason = PopupAds.reason(for: action.request.url, page: opener.committed ?? webView.url,
+                                        click: clicked ? opener.clickSeen : nil,
+                                        script: action.navigationType != .linkActivated, sized: sized) {
+            if clicked { opener.popupGesture.refund() }
+            if reason == .selfCopy {
+                // Only the page you're on, nothing to offer; but the swap
+                // that follows it is watched for as if the tab had opened.
+                opener.openedOnClick = (ProcessInfo.processInfo.systemUptime, opener.clickSeen?.link)
+            } else {
+                opener.noteBlocked(action.request.url)
+            }
+            PopupAds.last = reason
+            announce("Blocked a pop-up ad")
+            // A window the page can't tell from a real one, never shown and
+            // never loaded: a null here broke players that use the ad's
+            // window without a check (PopupAds.decoy).
+            return PopupAds.decoy(configuration)
+        }
+        // For the tab-under: the page sending itself elsewhere just after.
+        // A sized window (a sign-in) leaves the page free to move on.
+        if clicked, !sized { opener.openedOnClick = (ProcessInfo.processInfo.systemUptime, opener.clickSeen?.link) }
         let from = opener.id
         // The link menu's Open Link in New Tab, asked for in the last second.
         // Read once: reading it takes it.

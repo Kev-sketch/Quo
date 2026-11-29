@@ -2,6 +2,16 @@
 
 Newest first. Each version starts with its own heading, `## 0.1.0 · 20 November 2026`, and the paragraphs under it. The first paragraph of the newest is the line under the version in Settings › About and the release's notes on GitHub; all of them are in Settings › About › What's New, above Search's own.
 
+## 1.0.7 · 30 November 2026
+
+No more ads popping up in a new tab every time you click, and a new tab page you can trim.
+
+You know those sites where clicking a link also throws some random ad at you in a new tab, or hands you the link in a new tab and quietly swaps the page you were on for an ad behind it? Quo stops all of that now. It looks at what you actually clicked: if it was a link, the link opens and the ad doesn't. A click anywhere on the page that tries to open an ad, or an invisible layer laid over the page to catch your first click, gets nothing. Your filter lists help too: EasyList names about 2,500 pop-up ad servers that WebKit's blockers can't use, and Quo blocks those itself now. The page still thinks the ad opened, so videos and players on those sites keep working instead of breaking. Anything blocked waits in the little sign next to the tab's title if you actually wanted it, and you can turn it all off in Settings › Blocking.
+
+The new tab is yours to edit. Hover a site in Most visited and hit the ✕ (or right-click it) to get rid of it for good, and the next one moves up. Each card has a ⋯ menu in its corner to hide it or bring back what you removed.
+
+New installs bounce at the top and bottom of a page, like Safari and Arc.
+
 ## 1.0.6 · 28 November 2026
 
 Space colours as faint as you want, download speeds, and 130 fixes from Search.
