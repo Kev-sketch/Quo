@@ -50,12 +50,46 @@ struct SpaceGradient: Codable, Equatable, Hashable {
     var usable: Bool { !hexes.isEmpty }
 }
 
-enum SpaceStrength: String, CaseIterable, Codable, Hashable {
-    case subtle, rich, vivid
+/// How strong a space's colour is: a level from 0 to 1, as the Mac's slider
+/// sets it, with Subtle, Rich and Vivid as named stops. A level the Mac
+/// picked between them comes through here and back unchanged.
+struct SpaceStrength: Codable, Hashable {
+    let level: Double
+
+    init(_ level: Double) {
+        self.level = level.isFinite ? (min(max(level, 0), 1) * 100).rounded() / 100 : Self.subtleLevel
+    }
+
+    static let subtleLevel = 0.3
+    static let subtle = SpaceStrength(subtleLevel)
+    static let rich = SpaceStrength(0.65)
+    static let vivid = SpaceStrength(1)
+
+    private static let named: [(key: String, strength: SpaceStrength)] = [
+        ("subtle", .subtle), ("rich", .rich), ("vivid", .vivid),
+    ]
+
+    init?(rawValue: String) {
+        guard let found = Self.named.first(where: { $0.key == rawValue }) else { return nil }
+        self = found.strength
+    }
+
+    var rawValue: String? { Self.named.first { $0.strength == self }?.key }
 
     init(from decoder: Decoder) throws {
-        let text = try? decoder.singleValueContainer().decode(String.self)
-        self = text.flatMap(SpaceStrength.init(rawValue:)) ?? .subtle
+        let one = try? decoder.singleValueContainer()
+        if let text = try? one?.decode(String.self) {
+            self = SpaceStrength(rawValue: text) ?? .subtle
+        } else if let number = try? one?.decode(Double.self), (0...1).contains(number) {
+            self = SpaceStrength(number)
+        } else {
+            self = .subtle
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var one = encoder.singleValueContainer()
+        if let rawValue { try one.encode(rawValue) } else { try one.encode(level) }
     }
 }
 
