@@ -2,6 +2,14 @@
 
 Newest first. Each version starts with its own heading, `## 0.1.0 · 20 November 2026`, and the paragraphs under it. The first paragraph of the newest is the line under the version in Settings › About and the release's notes on GitHub; all of them are in Settings › About › What's New, above Search's own.
 
+## 1.0.8 · 30 November 2026
+
+Open Image in New Window works again, and so does allowing pop-ups for a site.
+
+1.0.7's new pop-up ad blocking was a bit too eager. Right-click › Open Image in New Window got blocked as if it were an ad, and allowing pop-ups for a site from the sign next to the tab's title didn't actually let them through. Both fixed: only real left-clicks on a page are judged now, and a site you've allowed is left alone completely.
+
+Pictures that a page gives as a data: address (a long string of letters instead of a normal link) now open in a new tab instead of leaving it blank. The tab is named for what it is, like "JPEG image · 1280×720", rather than showing thousands of characters of gibberish.
+
 ## 1.0.7 · 30 November 2026
 
 No more ads popping up in a new tab every time you click, and a new tab page you can trim.

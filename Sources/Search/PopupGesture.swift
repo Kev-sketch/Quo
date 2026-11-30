@@ -179,7 +179,9 @@ final class PopupGestureRelay: NSObject, WKScriptMessageHandler {
             : e.type === 'mousedown' && e.button === 1 ? 'middle' : 'input';
         // What a press of the pointer landed on, for telling a pop-up ad
         // riding on the click from a window the click was for (PopupAds).
-        const seen = e.type === 'mousedown' || e.type === 'click' ? under(e) : null;
+        // The left button only: a right-click's menu (Open Image in New
+        // Window) and the keys are never taken for a click on the page.
+        const seen = (e.type === 'mousedown' || e.type === 'click') && e.button === 0 ? under(e) : null;
         window.webkit.messageHandlers.officePopupGesture.postMessage(seen ? Object.assign({ kind }, seen) : kind);
       }
       function under(e) {
@@ -230,12 +232,14 @@ final class PopupGestureRelay: NSObject, WKScriptMessageHandler {
         MainActor.assumeIsolated {
             guard let webView = message.webView, let tab = Self.tab(for: webView) else { return }
             tab.popupGesture.record(origin: PopupGesture.origin(message.frameInfo), kind: kind)
-            // What the pointer landed on, for PopupAds.
-            if let fields {
-                tab.clickSeen = PopupAds.Click(link: (fields["link"] as? String).flatMap(URL.init(string:)),
-                                               target: fields["target"] as? String ?? "",
-                                               inert: fields["inert"] as? Bool ?? false,
-                                               cover: fields["cover"] as? Bool ?? false)
+            // What the left button landed on, for PopupAds; anything else
+            // (a key, the right button, the middle one) is no click of that
+            // kind, and leaves nothing for a window to be judged by.
+            tab.clickSeen = fields.map { fields in
+                PopupAds.Click(link: (fields["link"] as? String).flatMap(URL.init(string:)),
+                               target: fields["target"] as? String ?? "",
+                               inert: fields["inert"] as? Bool ?? false,
+                               cover: fields["cover"] as? Bool ?? false)
             }
         }
     }

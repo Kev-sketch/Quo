@@ -6616,7 +6616,7 @@ final class Bench {
             "url": tab.address?.absoluteString ?? "",
             "page": tab.pageAddress?.absoluteString ?? "",
             "internal": tab.page?.url.absoluteString ?? "",
-            "title": tab.title,
+            "title": tab.title, "label": tab.rowLabel,
             "name": tab.name ?? "",
             // The group it is in, by name, whether or not groups are on.
             "group": browser?.group(of: tab).flatMap { id in browser?.tabGroups.first { $0.id == id }?.name } ?? "",

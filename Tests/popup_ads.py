@@ -176,6 +176,17 @@ def main():
         page, new, last = case("/app", "#same")
         t.ok("the page's own site: opens", last == "" and len(new) == 1, (last, new))
 
+        # Always Allow from the tab's sign: the site's windows open, ads and all.
+        page = sv.page("app"); time.sleep(0.8)
+        sv.cmd({"do": "popups", "id": page, "action": "allow"})
+        sv.cmd({"do": "popupads"})
+        before = {x["id"] for x in tabs()}
+        sv.cmd({"do": "tap", "id": page, "selector": "#text"}); time.sleep(1.4)
+        new = [x for x in tabs() if x["id"] not in before]
+        last = sv.cmd({"do": "popupads"})["last"]
+        t.ok("a site you allowed pop-ups from: its windows open", last == "" and len(new) == 1, (last, new))
+        sv.cmd({"do": "popups", "action": "remove", "site": "127.0.0.1"})
+
         sv.cmd({"do": "popupads", "on": False})
         page, new, last = case("/app", "#plain")
         t.ok("setting off: the ad opens as it used to", last == "" and len(new) == 1, (last, new))

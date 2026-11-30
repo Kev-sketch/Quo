@@ -92,6 +92,13 @@ extension Tab {
 extension Browser {
     /// Whether a window this tab's page asks for with no click just before
     /// opens all the same (see the top of this file).
+    /// Whether you allowed pop-ups from the site of the page the tab is on:
+    /// its windows aren't judged as ads either, nor its swaps (PopupAds).
+    func popupSiteAllowed(_ tab: Tab, top: URL?) -> Bool {
+        guard let site = BlockedPopups.site(of: top) else { return false }
+        return prefs.popupSites.union(tab.popupSites).contains(site)
+    }
+
     func popupsAllowed(_ tab: Tab, from frame: WKFrameInfo, top: URL?) -> Bool {
         BlockedPopups.allows(prefs.popupSites.union(tab.popupSites), top: top,
                              frameScheme: frame.securityOrigin.protocol, frameHost: frame.securityOrigin.host)

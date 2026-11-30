@@ -39,6 +39,9 @@ final class PopupAdsTests: XCTestCase {
     }
 
     func testWindowsThatStillOpen() {
+        // No left-click to judge it by (the right-click menu's Open Image in
+        // New Window, a key): only the lists' servers are stopped.
+        XCTAssertNil(reason("https://cdn.example/photo.jpg", nil))
         // The link's own new tab, never judged.
         XCTAssertNil(reason("https://ad.example/x", click(link: "https://files.example/get"), script: false))
         // A script opening the link's own site.

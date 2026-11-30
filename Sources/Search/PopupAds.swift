@@ -214,3 +214,12 @@ enum PopupAds {
         return out
     }
 }
+
+extension Browser {
+    /// A picture given as a data: address: data:image/…, never an SVG.
+    nonisolated static func dataPicture(_ url: URL?) -> Bool {
+        guard let url, url.scheme?.lowercased() == "data" else { return false }
+        let head = url.absoluteString.prefix(40).lowercased()
+        return head.hasPrefix("data:image/") && !head.hasPrefix("data:image/svg")
+    }
+}

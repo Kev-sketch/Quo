@@ -8748,11 +8748,28 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             return
         }
 
+        // A picture as a data: address, sent to the tab by its page (Open
+        // Image in New Window on one, a link to one): WebKit refuses a page
+        // sending the whole tab to data:, against a phishing page passed off
+        // as one, and the tab stayed blank. A picture is only a picture, so
+        // Search loads it itself, as if typed. Not an SVG (it can hold a
+        // script), nor anything else in data:, which stay refused.
+        if action.targetFrame?.isMainFrame == true, Browser.dataPicture(url), let tab = tab(for: webView) {
+            if tab.loadingPicture == url {
+                tab.loadingPicture = nil
+            } else {
+                decisionHandler(.cancel)
+                tab.loadingPicture = url
+                DispatchQueue.main.async { webView.load(URLRequest(url: url)) }
+                return
+            }
+        }
+
         // A tab-under (PopupAds.swift): the page sending itself to another
         // site by script just after your click opened a tab from it. It stays
         // where it was, and the address waits in the tab's sign.
         if prefs.blocksPopupAds, action.navigationType == .other, action.targetFrame?.isMainFrame == true,
-           let tab = tab(for: webView), !tab.agent,
+           let tab = tab(for: webView), !tab.agent, !popupSiteAllowed(tab, top: tab.committed ?? webView.url),
            PopupAds.tabUnder(to: url, from: tab.committed ?? webView.url, opened: tab.openedOnClick, click: tab.clickSeen) {
             // Kept for its few seconds: a site that tries again is stopped again.
             tab.noteBlocked(url)
@@ -9073,7 +9090,8 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // the tab's sign, and the click left for the link's own window.
         let sized = windowFeatures.width != nil || windowFeatures.height != nil
             || windowFeatures.toolbarsVisibility?.boolValue == false
-        if prefs.blocksPopupAds, !opener.agent,
+        // A site you allowed pop-ups from (its tab's sign) isn't judged.
+        if prefs.blocksPopupAds, !opener.agent, !popupSiteAllowed(opener, top: opener.committed ?? webView.url),
            let reason = PopupAds.reason(for: action.request.url, page: opener.committed ?? webView.url,
                                         click: clicked ? opener.clickSeen : nil,
                                         script: action.navigationType != .linkActivated, sized: sized) {

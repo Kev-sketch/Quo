@@ -763,6 +763,9 @@ final class Tab: ObservableObject, Identifiable {
     private let middles = MiddleRelay()
     private let dusk = DuskRelay()
     var popupGesture = PopupGesture()
+    /// A data: picture Search is loading into this tab itself (Browser's
+    /// decide): its own load, let through once.
+    var loadingPicture: URL?
     /// What the last press of the pointer landed on (PopupAds).
     var clickSeen: PopupAds.Click?
     /// When a click of yours last opened a tab from this one, and the link
@@ -1011,9 +1014,24 @@ final class Tab: ObservableObject, Identifiable {
         if popup, let host = address?.host(), !host.isEmpty {
             return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
+        // A data: address is the whole file, thousands of characters, and
+        // WebKit titles a picture with the end of it: named for what it is
+        // ("JPEG image · 1280×720"), never spelled out in the row.
+        if let address, address.scheme?.lowercased() == "data" {
+            let size = title.range(of: #"\d+×\d+"#, options: .regularExpression).map { String(title[$0]) }
+            return Tab.dataName(address) + (size.map { " · " + $0 } ?? "")
+        }
         if !title.isEmpty { return title }
         if let address { return Address.pretty(address) }
         return "New Tab"
+    }
+
+    /// "JPEG image", "PNG image", or "Data" for a data: address.
+    static func dataName(_ url: URL) -> String {
+        let head = url.absoluteString.dropFirst(5).prefix { $0 != ";" && $0 != "," }.lowercased()
+        guard head.hasPrefix("image/") else { return "Data" }
+        let kind = head.dropFirst(6).split(separator: "+").first.map(String.init) ?? ""
+        return kind.isEmpty ? "Image" : "\(kind == "jpg" ? "JPEG" : kind.uppercased()) image"
     }
 
     init(shy: Bool = false, bench: Bool = false, configuration: WKWebViewConfiguration? = nil) {
