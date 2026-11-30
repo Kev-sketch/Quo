@@ -42,6 +42,10 @@ final class PageSlot: UIView {
     /// covered, so a page's bottom bar, cookie notice or 100dvh section sits
     /// above Quo's bar, and moves down into its room when it goes.
     var barShown = true { didSet { if barShown != oldValue { fitViewport() } } }
+    /// How much of the page the keyboard covers. The page gets that much
+    /// room to scroll at its foot, so a field it focuses can come up over
+    /// the keyboard, as in Safari, even on a page no taller than the screen.
+    private var keyboard: CGFloat = 0 { didSet { if keyboard != oldValue { setNeedsLayout() } } }
 
     init(tab: Tab) {
         self.tab = tab
@@ -54,6 +58,19 @@ final class PageSlot: UIView {
         cover.isHidden = true
         line.backgroundColor = UIColor(Q.ink).withAlphaComponent(0.55)
         line.alpha = 0
+        for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved(_:)), name: name, object: nil)
+        }
+    }
+
+    @objc private func keyboardMoved(_ note: Notification) {
+        guard note.name != UIResponder.keyboardWillHideNotification,
+              let window, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+              let screen = window.windowScene?.screen else { keyboard = 0; return }
+        // The keyboard's frame is in the screen's space: where it meets this slot.
+        let frame = window.convert(screen.coordinateSpace.convert(end, to: window), to: self)
+        keyboard = max(0, bounds.maxY - max(frame.minY, bounds.minY))
+        layoutIfNeeded()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -226,7 +243,7 @@ final class PageSlot: UIView {
         }
         // Room under the page for the bar, so its foot can be scrolled to,
         // and the home indicator's strip.
-        let bottom = barRoom + (window?.safeAreaInsets.bottom ?? safeAreaInsets.bottom)
+        let bottom = max(barRoom + (window?.safeAreaInsets.bottom ?? safeAreaInsets.bottom), keyboard)
         if let scroll = web?.scrollView, scroll.contentInset.bottom != bottom {
             scroll.contentInset.bottom = bottom
             scroll.verticalScrollIndicatorInsets.bottom = bottom
