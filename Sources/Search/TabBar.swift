@@ -1430,8 +1430,19 @@ struct TabAddressField: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.browser = browser
         if field.font?.pointSize != size { field.font = .systemFont(ofSize: size) }
+        var caretToEnd = false
         if !coordinator.typing, field.stringValue != browser.tabDraft {
             field.stringValue = browser.tabDraft
+            caretToEnd = coordinator.claimed
+        }
+        if coordinator.walks != browser.tabWalks {
+            coordinator.walks = browser.tabWalks
+            caretToEnd = coordinator.claimed
+        }
+        // A row walked to, or what was typed put back: the caret at its end,
+        // nothing selected, ready to be changed.
+        if caretToEnd, let editor = field.currentEditor() as? NSTextView {
+            editor.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
         }
         guard !coordinator.claimed else { return }
         coordinator.claimed = true
@@ -1450,6 +1461,8 @@ struct TabAddressField: NSViewRepresentable {
         var browser: Browser
         var claimed = false
         var typing = false
+        /// The walks through the list the caret has been moved for.
+        var walks = 0
         /// A key that takes letters off: the field mustn't put the same
         /// letters straight back as a completion, or it can't be shortened.
         private var deleting = false
@@ -1484,6 +1497,8 @@ struct TabAddressField: NSViewRepresentable {
                 browser.commitTabEdit()
                 return true
             case #selector(NSResponder.cancelOperation(_:)):
+                // A row walked to: first back to what was typed, as Chrome's.
+                if browser.unpickTab() { return true }
                 browser.cancelTabEdit()
                 return true
             case #selector(NSResponder.moveDown(_:)) where !browser.tabOffers.isEmpty:

@@ -160,7 +160,8 @@ private struct TabOffersList: View {
                     .onTapGesture { browser.takeTabOffer(offer) }
             }
         }
-        .animation(Motion.glide, value: browser.tabPicked)
+        // No animation on the row the arrows light: it is lit at once, as
+        // ⌘T and ⌘L's list lights its, and Spotlight and Raycast theirs.
         .padding(m.listAir)
         .background(Palette.ground, in: shape)
         .overlay(

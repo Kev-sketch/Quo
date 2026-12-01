@@ -2512,7 +2512,12 @@ final class Bench {
             let keys = request["keys"] as? [String] ?? []
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                 guard let editor = browser.window?.firstResponder as? NSTextView,
-                      let field = editor.delegate as? NSTextField else { answer(["error": "the field isn't focused"]); return }
+                      let field = editor.delegate as? NSTextField else {
+                    // Let go, so the next try begins the edit afresh rather
+                    // than finding it open with nothing to type into.
+                    browser.cancelTabEdit()
+                    answer(["error": "the field isn't focused"]); return
+                }
                 if request["clear"] as? Bool == true { editor.selectAll(nil); editor.deleteBackward(nil) }
                 for ch in text { editor.insertText(String(ch), replacementRange: editor.selectedRange()) }
                 for key in keys {
@@ -2521,7 +2526,10 @@ final class Bench {
                     case "up": editor.doCommand(by: #selector(NSResponder.moveUp(_:)))
                     case "return": editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
                     case "delete": editor.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
-                    default: break
+                    case "escape": editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+                    default:
+                        // One character: typed, as a key would.
+                        if key.count == 1 { editor.insertText(key, replacementRange: editor.selectedRange()) }
                     }
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -6320,6 +6328,7 @@ final class Bench {
                 ] as [String: Any]
             },
             "activeID": short(browser.activeID),
+            "fieldShowing": browser.fieldShowing, "summoning": browser.summoning,
             "displayedIDs": browser.displayedTabs.map { Bench.short($0) },
             "visibleIDs": browser.tabs.filter { browser.visibleTabIDs.contains($0.id) }.map { Bench.short($0) },
             "shownIDs": browser.shownTabs.map { Bench.short($0) },

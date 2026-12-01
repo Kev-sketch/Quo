@@ -2,6 +2,14 @@
 
 Newest first. Each version starts with its own heading, `## 0.1.0 · 20 November 2026`, and the paragraphs under it. The first paragraph of the newest is the line under the version in Settings › About and the release's notes on GitHub; all of them are in Settings › About › What's New, above Search's own.
 
+## 1.0.9 · 1 December 2026
+
+⌘K goes back to the website, and the arrow keys fill in the address bar.
+
+Slack, GitHub, Linear, Notion and a ton of other sites use ⌘K for their own search, and Quo was taking it for itself on every page. ⌘T already finds your open tabs, so ⌘K is the site's now. Search Tabs is still in the Tabs menu if you want it, and you can give it a shortcut in Settings › Shortcuts.
+
+Going down the suggestions under the address bar now puts that address in the field, with the caret at the end, so you can pick a page you've been to and change the end of it before hitting Return. Just like Chrome and Safari. Go back up past the top one, or press Escape, and what you typed comes back. The highlight also jumps straight to the row now instead of sliding there.
+
 ## 1.0.8 · 30 November 2026
 
 Open Image in New Window works again, and so does allowing pop-ups for a site.

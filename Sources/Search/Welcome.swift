@@ -772,7 +772,7 @@ struct WelcomePanel: View {
                     Keycap("⌘T", "Go anywhere", delay: 1)
                     Keycap("⌘S", "Hide the sidebar", delay: 2)
                     Keycap("⌃Tab", "Recent tabs", delay: 3)
-                    Keycap("⌘K", "Find a tab", delay: 4)
+                    Keycap("⇧⌘C", "Copy the link", delay: 4)
                     Keycap("⌥⌘N", "Split View", delay: 5)
                     Keycap("⇧⌘P", "Float a video", delay: 6)
                 }

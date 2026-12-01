@@ -531,7 +531,7 @@ struct MCPTool {
                 description: "Every window, oldest first: its tabs (page handles, titles, addresses, which is in front, pinned, muted, asleep, group, split), its groups, its spaces and which is current, and its split.",
                 schema: object(["window": window]), readOnly: true, full: true),
         MCPTool(name: "list_commands", verb: "commands", keys: ["window"],
-                description: "Every menu command (the same as the menu bar and ⌘K): its id, title, menu, key, and whether it is available now.",
+                description: "Every menu command (the same as the menu bar): its id, title, menu, key, and whether it is available now.",
                 schema: object(["window": window]), readOnly: true, full: true),
         MCPTool(name: "run_command", verb: "command", keys: ["command", "page", "window"],
                 description: "Run a menu command by its id from list_commands, such as view.reader, tabs.split, view.zoomIn or history.show, in a window, after putting a tab in front if page is given. Clearing history or closing many tabs asks the person first.",

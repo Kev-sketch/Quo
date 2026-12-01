@@ -526,7 +526,7 @@ enum SettingsIndex {
               keys: ["home.closed"], words: ["recently closed", "pick up", "new tab page", "home"]),
         .init(id: "newtab.recent", group: "opening", icon: "clock.arrow.circlepath",
               title: "Recent places in the new tab", detail: "Before you type, ⌘T's field lists the last three places you went",
-              more: "From History on this Mac, leaving out pages already open, which ⌘K finds. Nothing is picked until an arrow key picks it, and a private tab lists nothing.",
+              more: "From History on this Mac, leaving out pages already open, which it lists as tabs to switch to. Nothing is picked until an arrow key picks it, and a private tab lists nothing.",
               keys: ["newtab.recent"], words: ["recent", "history", "suggestions", "cmd t", "last visited"], parent: "newtab.floating"),
         .init(id: "commandbar", group: "opening", icon: "chevron.right.square",
               title: "Address bar commands", detail: "\"settings\" or \"new tab\" alone in the address field goes there",

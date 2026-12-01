@@ -803,7 +803,10 @@ struct AddressField: NSViewRepresentable {
         if want != coordinator.synced {
             coordinator.synced = want
             field.stringValue = want
-            coordinator.select(from: browser.typed.count, in: field)
+            // A row walked to fills the field with the caret at its end,
+            // nothing selected, to be changed as it is (Chrome's and
+            // Safari's); otherwise the offered ending is what's selected.
+            coordinator.select(from: browser.picked == nil ? browser.typed.count : want.count, in: field)
         }
 
         let size = Self.textSize(browser)

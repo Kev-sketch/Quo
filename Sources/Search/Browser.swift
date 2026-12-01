@@ -2540,6 +2540,12 @@ final class Browser: NSObject, ObservableObject {
     @Published private(set) var tabPicked: Int?
     /// The address the edit began with: nothing is offered for that.
     private var tabOriginal = ""
+    /// What was in the field before the arrows walked onto the list, put
+    /// back when they walk off its top or Escape lets go of the row.
+    private var tabTypedBeforeWalk: String?
+    /// Counted each time the arrows land on a row, for the field to put the
+    /// caret at the end even when the row reads as the field already did.
+    @Published private(set) var tabWalks = 0
 
     /// The address bar is over the page (Settings › Tabs › Address bar
     /// above the page): the address is edited there, not in the tab's row.
@@ -2586,6 +2592,7 @@ final class Browser: NSObject, ObservableObject {
         tabOriginal = tabDraft
         tabOffers = []
         tabPicked = nil
+        tabTypedBeforeWalk = nil
         editingTab = tab.id
     }
 
@@ -2593,6 +2600,7 @@ final class Browser: NSObject, ObservableObject {
     /// address the field completes to, if any.
     func tabTyped(_ text: String) -> String? {
         tabPicked = nil
+        tabTypedBeforeWalk = nil
         let words = text.trimmingCharacters(in: .whitespaces)
         guard editingTab != nil, !renamingTab, !words.isEmpty, text != tabOriginal else {
             tabOffers = []
@@ -2604,14 +2612,34 @@ final class Browser: NSObject, ObservableObject {
     }
 
     /// ↓ and ↑ in the tab's field, off either end and back to what was typed.
+    /// The row walked to fills the field, as Chrome's and Safari's do, so it
+    /// can be changed before Return: typing over it starts again from there.
     func walkTab(_ step: Int) {
         guard !tabOffers.isEmpty else { return }
+        if tabPicked == nil { tabTypedBeforeWalk = tabDraft }
         switch tabPicked {
         case nil: tabPicked = step > 0 ? 0 : tabOffers.count - 1
         case let here?:
             let next = here + step
             tabPicked = (next < 0 || next >= tabOffers.count) ? nil : next
         }
+        if let picked = tabPicked {
+            tabDraft = tabOffers[picked].key
+            tabWalks += 1
+        } else {
+            unpickTab()
+        }
+    }
+
+    /// Escape on a row walked to: the row let go, and what was typed back.
+    /// False when no row was walked to, for Escape to put the edit away.
+    @discardableResult
+    func unpickTab() -> Bool {
+        guard let before = tabTypedBeforeWalk else { return false }
+        tabPicked = nil
+        tabTypedBeforeWalk = nil
+        tabDraft = before
+        return true
     }
 
     /// A row of the tab's list, clicked or walked to and Return pressed.
@@ -2688,6 +2716,7 @@ final class Browser: NSObject, ObservableObject {
         tabDraft = ""
         tabOffers = []
         tabPicked = nil
+        tabTypedBeforeWalk = nil
     }
 
     /// A click somewhere else — the page, the column below, the rest of the

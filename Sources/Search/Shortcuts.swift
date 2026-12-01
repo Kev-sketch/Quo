@@ -280,7 +280,10 @@ struct Command: Identifiable {
             $0.switchTabs(backwards: false)
         },
         Command("tabs.previous", "Previous Tab", .tabs, KeyCombo("[", shift: true)) { $0.step(-1) },
-        Command("tabs.search", "Search Tabs…", .tabs, KeyCombo("k")) { browser in
+        // No key: ⌘K is the page's, as so many sites use it for their own
+        // search (Slack, GitHub, Linear, Notion…), and ⌘T's field finds your
+        // open tabs anyway. One can be set in Settings › Shortcuts.
+        Command("tabs.search", "Search Tabs…", .tabs, nil) { browser in
             browser.searchTabsKey()
         },
         // ⌥⌘N, Chrome's on the Mac: ⌃⌘S is the Mac's own Show Sidebar, and
