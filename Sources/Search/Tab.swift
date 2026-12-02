@@ -3883,7 +3883,6 @@ final class ScrollRelay: NSObject, WKScriptMessageHandler {
     /// smoothly without us keeps scrolling smoothly with us.
     static let script = """
     (function () {
-      var waiting = false;
       function tell() {
         var root = document.documentElement;
         var y = window.scrollY || root.scrollTop || 0;
@@ -3891,10 +3890,18 @@ final class ScrollRelay: NSObject, WKScriptMessageHandler {
         var screens = (root.scrollHeight || 0) / Math.max(1, window.innerHeight);
         window.webkit.messageHandlers.\(name).postMessage({ y: y, max: ceiling, screens: screens });
       }
+      // At most ten times a second while it scrolls, and once more where it
+      // stops: told every frame, the app's main thread had a message for
+      // each one, on the thread a mouse wheel's smooth steps wait on
+      // (SmoothWheel), and a slower Mac stuttered.
+      var last = 0, settle = 0;
       window.addEventListener('scroll', function () {
-        if (waiting) return;
-        waiting = true;
-        requestAnimationFrame(function () { waiting = false; tell(); });
+        clearTimeout(settle);
+        settle = setTimeout(tell, 120);
+        var now = performance.now();
+        if (now - last < 100) return;
+        last = now;
+        tell();
       }, { passive: true });
       tell();
     })();

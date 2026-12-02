@@ -105,13 +105,22 @@ final class SmoothWheel: NSObject {
         advance(by: 1.0 / 60)
     }
 
-    @objc private func step(_ link: CADisplayLink) { tick(link.timestamp) }
+    @objc private func step(_ link: CADisplayLink) {
+        let frame = link.targetTimestamp - link.timestamp
+        tick(link.timestamp, frame: frame > 0 ? frame : 1.0 / 60)
+    }
 
-    private func tick(_ now: CFTimeInterval) {
+    /// Each step plays out one frame of the glide, however long it was since
+    /// the last: frames the main thread missed (a slower Mac, a heavy page)
+    /// are a pause, then the glide goes on as it was, its steps only ever
+    /// smaller. Caught up by the clock, as it was, they came out as a lurch
+    /// of three frames' worth among single ones, the stutter in a user's
+    /// recording (1 Dec 2026), and a late tick followed by an early one made
+    /// steps uneven too. On a Mac that keeps up, one frame is the time gone.
+    private func tick(_ now: CFTimeInterval, frame: CFTimeInterval = 1.0 / 60) {
         ticked = CACurrentMediaTime()
-        let dt = last == 0 ? 1.0 / 60 : min(now - last, 0.05)
         last = now
-        advance(by: dt)
+        advance(by: frame)
     }
 
     private func advance(by dt: CFTimeInterval) {
@@ -126,6 +135,9 @@ final class SmoothWheel: NSObject {
         if move.dx != 0 || move.dy != 0 { send(move, to: view) }
         if left == .zero { stop() }
     }
+
+    /// Each step sent, on a test run: when, and how far down. For the bench.
+    static var sent: [[Double]] = []
 
     /// The part of a pixel each step leaves over, carried into the next:
     /// an event can only carry whole ones.
@@ -150,6 +162,7 @@ final class SmoothWheel: NSObject {
         cg.location = CGPoint(x: spot.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - spot.y)
         cg.flags = flags
         guard let event = NSEvent(cgEvent: cg) else { return }
+        if Store.testing { SmoothWheel.sent.append([CACurrentMediaTime(), Double(y)]) }
         view.scrollSmoothly(event)
     }
 }

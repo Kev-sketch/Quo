@@ -61,7 +61,7 @@ Everything Quo has added to or fixed in [Search](https://github.com/driceroland/
 - **Roomy or Compact** (Settings › Appearance › Size), Roomy by default. Taller tabs and rows and larger text in the column, a larger address bar and ⌘T field, and more room in Settings, every built-in page (History, Downloads, Bookmarks, Passwords, Archived Tabs), the small window for links and website pop-ups. Pin squares are taller, as Arc's are. *Nov 2026*
 - **The window's buttons stay on the left with the column on the right**, in a row across the top: the address bar, or with it off, a slim row with back, forward and reload. Search moved them into the column's far corner. *Nov 2026*
 - **The address field takes a space's colour** instead of sitting on it as a grey slab. *Nov 2026*
-- **Smooth scrolling with a mouse wheel**, as in Chrome: each notch eased out instead of jumping (Settings › Keyboard & Mouse). *Nov 2026*
+- **Smooth scrolling with a mouse wheel**, as in Chrome: each notch eased out instead of jumping (Settings › Keyboard & Mouse). It stays even on a slower Mac or a heavy page: a frame the app misses is a pause, never a jump to catch up, and pages tell the app where they are ten times a second while they scroll, not every frame, which kept it busy. *Nov 2026*
 - **A tab's whole title on hover** when the row cuts it short, in Quo's own tooltip: quicker, larger, and in the app's own style. *Nov 2026*
 - **An address bar above the page**, on by default: the whole address, back, forward and reload, and the extensions' buttons at its far end. *Nov 2026*
 

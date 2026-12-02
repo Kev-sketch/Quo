@@ -2,6 +2,12 @@
 
 Newest first. Each version starts with its own heading, `## 0.1.0 · 20 November 2026`, and the paragraphs under it. The first paragraph of the newest is the line under the version in Settings › About and the release's notes on GitHub; all of them are in Settings › About › What's New, above Search's own.
 
+## 1.0.10 · 2 December 2026
+
+Smoother scrolling with a mouse wheel, especially on slower Macs.
+
+Someone on Reddit sent me a recording of Quo stuttering when scrolling with a physical mouse, next to Dia gliding along just fine. I couldn't see it on my own Mac, but it was very real on his. When Quo got held up for a moment mid-scroll, it would catch up all at once, so the page would stall and then jump. Now a hiccup is just a tiny pause and the glide carries on smoothly, never a jump. Pages also tell Quo where they are a lot less often while you scroll, which takes some load off and leaves more room for the scrolling itself. On a Mac that was already smooth, nothing changes.
+
 ## 1.0.9 · 1 December 2026
 
 ⌘K goes back to the website, and the arrow keys fill in the address bar.

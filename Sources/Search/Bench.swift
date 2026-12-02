@@ -3687,6 +3687,56 @@ final class Bench {
                 answer(["ok": true])
             }
 
+        case "scrolltrace":
+            // Where the page is, asked every 6 ms for MS milliseconds, each
+            // answer with the page's own clock: for SmoothWheel's probe. A
+            // hidden page's own timers hardly run, so it can't keep the
+            // count itself. Test runs only.
+            guard Store.testing else { answer(["error": "scrolltrace only works on a --test run"]); return }
+            guard let tab = find(request, in: browser), let web = tab.built else { answer(missing(request)); return }
+            let total = (request["ms"] as? Double ?? 1200) / 1000
+            var samples: [[Double]] = []
+            let started = CACurrentMediaTime()
+            func ask() {
+                web.evaluateJavaScript("[performance.now(), scrollY]") { value, _ in
+                    MainActor.assumeIsolated {
+                        if let pair = value as? [Double] { samples.append(pair) }
+                        if CACurrentMediaTime() - started < total {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.006) { ask() }
+                        } else {
+                            answer(["samples": samples])
+                        }
+                    }
+                }
+            }
+            ask()
+
+        case "wheelsteps":
+            // The steps SmoothWheel sent WebKit since last asked: when, and
+            // how far. Test runs only.
+            guard Store.testing else { answer(["error": "wheelsteps only works on a --test run"]); return }
+            answer(["steps": SmoothWheel.sent])
+            SmoothWheel.sent = []
+
+        case "jank":
+            // The app's main thread kept busy: MS milliseconds at a time,
+            // every EVERY milliseconds, for FOR milliseconds, as a slower Mac
+            // or a heavy page would keep it. For SmoothWheel's probe. Test
+            // runs only.
+            guard Store.testing else { answer(["error": "jank only works on a --test run"]); return }
+            let busy = (request["ms"] as? Double ?? 30) / 1000
+            let every = (request["every"] as? Double ?? 50) / 1000
+            let total = (request["for"] as? Double ?? 1000) / 1000
+            var at = 0.0
+            while at < total {
+                DispatchQueue.main.asyncAfter(deadline: .now() + at) {
+                    let end = CACurrentMediaTime() + busy
+                    while CACurrentMediaTime() < end {}
+                }
+                at += every
+            }
+            answer(["ok": true])
+
         case "columnscroll":
             // The column's rows and their scroll (Side.swift, idea 443): the
             // room under the pins, what the rows add up to and measure,
@@ -6625,7 +6675,7 @@ final class Bench {
             "url": tab.address?.absoluteString ?? "",
             "page": tab.pageAddress?.absoluteString ?? "",
             "internal": tab.page?.url.absoluteString ?? "",
-            "title": tab.title, "label": tab.rowLabel,
+            "title": tab.title, "label": tab.rowLabel, "reading": tab.reading,
             "name": tab.name ?? "",
             // The group it is in, by name, whether or not groups are on.
             "group": browser?.group(of: tab).flatMap { id in browser?.tabGroups.first { $0.id == id }?.name } ?? "",
