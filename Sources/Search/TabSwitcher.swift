@@ -403,8 +403,9 @@ struct TabSwitcherOverlay: View {
     @ObservedObject private var prefs = Shared.prefs
     /// A card's tab by its id: one of the row's, or a small window's.
     let tab: (Tab.ID) -> Tab?
-    /// The tab on screen, whose picture is always taken fresh.
-    let current: Tab.ID?
+    /// The tab on screen, whose picture is always taken fresh. Read lazily so
+    /// the host view never needs to rebuild on every tab switch.
+    let current: () -> Tab.ID?
     /// Only over the window whose tab this is: the small windows share one
     /// switcher, and each has this over its page. None for a browser's,
     /// which has a switcher of its own.
@@ -458,7 +459,7 @@ struct TabSwitcherOverlay: View {
             .task(id: switcher.selectedID) {
                 try? await Task.sleep(nanoseconds: 120_000_000)
                 guard !Task.isCancelled else { return }
-                switcher.capturePreviews(of: tab, current: current)
+                switcher.capturePreviews(of: tab, current: current())
             }
         }
     }

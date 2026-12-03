@@ -277,19 +277,32 @@ final class Pulling: ObservableObject {
 /// as you read down its page, in a width it is given.
 struct ReadingFill: View {
     @ObservedObject var meter: Reading
-    let width: CGFloat
+    var width: CGFloat? = nil
 
     var body: some View {
-        Rectangle()
-            .fill(Palette.ink.opacity(0.055))
-            .frame(width: width * meter.value)
-            .animation(Motion.timed(.easeOut(duration: 0.15)), value: meter.value)
+        if let width {
+            Rectangle()
+                .fill(Palette.ink.opacity(0.055))
+                .frame(width: width * meter.value)
+                .animation(Motion.timed(.easeOut(duration: 0.15)), value: meter.value)
+        } else {
+            Rectangle()
+                .fill(Palette.ink.opacity(0.055))
+                .scaleEffect(x: max(0.0001, meter.value), y: 1, anchor: .leading)
+                .opacity(meter.value > 0 ? 1 : 0)
+                .animation(Motion.timed(.easeOut(duration: 0.15)), value: meter.value)
+        }
     }
 }
 
 @MainActor
 final class Tab: ObservableObject, Identifiable {
     let id = UUID()
+
+    /// Whether this tab is currently active in its window. Updated in O(1) for
+    /// only the outgoing and incoming tabs when `Browser.activeID` changes, so
+    /// tab rows/pills update directly without rebuilding SideBar/TabBar/ContentView.
+    @Published var isActive = false
 
     /// The page. Built the first time anyone asks for it, not when the tab
     /// is — a session of twenty tabs coming back is twenty objects, not
@@ -2684,6 +2697,30 @@ final class PageView: WKWebView {
                 while at < menu.items.count, menu.items[at].isAlternate { at += 1 }
                 menu.insertItem(beside, at: at)
             }
+            // Open Link in Private Tab: the link in a tab that keeps nothing,
+            // behind this one as Open Link in New Tab's is, with ⌥ one that
+            // goes to it. Not from a private page, where Open Link in New Tab
+            // already opens a private tab.
+            if configuration.websiteDataStore.isPersistent, let shy = item.copy() as? NSMenuItem {
+                shy.title = "Open Link in Private Tab"
+                shy.identifier = NSUserInterfaceItemIdentifier("SearchOpenLinkInPrivateTab")
+                shy.keyEquivalentModifierMask = []
+                shy.isAlternate = false
+                shy.target = self
+                shy.action = #selector(openLinkPrivate(_:))
+                // After Split View's, or Open Link in New Tab's pair.
+                var at = index + 1
+                while at < menu.items.count,
+                      menu.items[at].isAlternate || menu.items[at].identifier?.rawValue == "SearchOpenLinkInSplitView" { at += 1 }
+                menu.insertItem(shy, at: at)
+                if let front = shy.copy() as? NSMenuItem {
+                    front.title = "Open Link in Private Tab and Go to It"
+                    front.identifier = NSUserInterfaceItemIdentifier("SearchOpenLinkInPrivateTabFront")
+                    front.keyEquivalentModifierMask = .option
+                    front.isAlternate = true
+                    menu.insertItem(front, at: at + 1)
+                }
+            }
             openLink = (item.target, item.action)
             item.title = "Open Link in New Tab"
             item.keyEquivalentModifierMask = []
@@ -2914,6 +2951,27 @@ final class PageView: WKWebView {
     func takeBeside() -> Bool {
         defer { besideSince = nil }
         return besideSince.map { Date().timeIntervalSince($0) < 1 } ?? false
+    }
+
+    /// Open Link in Private Tab: the same action, the window WebKit asks for
+    /// marked, for a second, to be refused and the link opened in a private
+    /// tab instead. WebKit's new view has to share this page's store, which
+    /// a private tab can't; only the address is taken from it. Whether it
+    /// is to be gone to (the ⌥ item) is kept with the mark.
+    private var privateSince: (when: Date, front: Bool)?
+
+    @objc private func openLinkPrivate(_ item: NSMenuItem) {
+        guard let action = openLink.action else { return }
+        privateSince = (Date(), item.isAlternate)
+        NSApp.sendAction(action, to: openLink.target, from: item)
+    }
+
+    /// Whether the tab being made now is the menu's, to be private: nil if
+    /// not, otherwise whether to go to it.
+    func takePrivate() -> Bool? {
+        defer { privateSince = nil }
+        guard let mark = privateSince, Date().timeIntervalSince(mark.when) < 1 else { return nil }
+        return mark.front
     }
 
     /// The address in the words a menu's Look Up item names, if they are

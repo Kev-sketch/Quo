@@ -425,7 +425,7 @@ final class Extensions: NSObject, ObservableObject {
                     guard let self, let browser else { return }
                     follow(tabs, in: browser)
                 },
-            browser.$activeID
+            browser.selection.$id
                 .removeDuplicates()
                 .scan((nil, nil)) { ($0.1, $1) }
                 .receive(on: DispatchQueue.main)

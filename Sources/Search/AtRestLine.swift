@@ -74,9 +74,6 @@ struct TitleAtRest: View {
     var tips = true
 
     private var on: Bool { shown && rest != nil }
-    /// The title doesn't fit and ends in "…": then, and only then, the whole
-    /// of it is the row's tooltip.
-    @State private var cut = false
     @State private var spot = TipSpot()
 
     var body: some View {
@@ -87,19 +84,16 @@ struct TitleAtRest: View {
                 .truncationMode(.tail)
                 .foregroundStyle(colour)
                 .opacity(on && !hovering ? 0 : 1)
-                // The title's own width beside the room it was given.
-                .overlay {
-                    GeometryReader { room in
-                        Text(label)
-                            .font(.system(size: size))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .hidden()
-                            .background(GeometryReader { natural in
-                                Color.clear.preference(key: TitleCut.self, value: natural.size.width > room.size.width + 0.5)
-                            })
+                // Only mount the anchor NSView and measure truncation while the
+                // pointer is actually hovering over this row (and tips are on),
+                // avoiding nested GeometryReaders, duplicate hidden Text views,
+                // PreferenceKey traffic and an NSView on every idle tab row.
+                .background {
+                    if hovering && tips {
+                        TipAnchor(spot: spot, onAttach: { view in
+                            checkTip(in: view)
+                        })
                     }
-                    .allowsHitTesting(false)
                 }
             if let rest, on {
                 AtRestLine(rest: rest, size: size, compact: !roomy)
@@ -107,27 +101,25 @@ struct TitleAtRest: View {
                     .transition(.opacity)
             }
         }
-        .animation(Motion.reduced ? nil : .easeInOut(duration: 0.22), value: on)
+        .animation(Motion.reduced || Store.testing ? nil : .easeInOut(duration: 0.22), value: on)
         .animation(nil, value: hovering)
-        .onPreferenceChange(TitleCut.self) { cut = $0 }
-        // The whole title under the row while the pointer is on it
-        // (HoverTip), only when the row cut it short.
-        .background(TipAnchor(spot: spot))
-        .onChange(of: hovering && cut && tips) { _, want in tip(want) }
-        .onChange(of: label) { _, _ in if hovering && cut && tips { tip(true) } }
-        .onAppear { if hovering && cut && tips { tip(true) } }
-        .onDisappear { tip(false) }
+        .onChange(of: label) { _, _ in
+            if hovering && tips, let view = spot.view { checkTip(in: view) }
+        }
+        .onDisappear {
+            if let view = spot.view { HoverTip.drop(from: view) }
+        }
     }
 
-    private func tip(_ want: Bool) {
-        guard let view = spot.view else { return }
-        if want { HoverTip.want(label, from: view) } else { HoverTip.drop(from: view) }
+    private func checkTip(in view: NSView) {
+        let available = view.bounds.width
+        guard available > 0 else { return }
+        let natural = (label as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width
+        if natural > available + 0.5 {
+            HoverTip.want(label, from: view)
+        } else {
+            HoverTip.drop(from: view)
+        }
     }
-}
-
-/// Whether a title was cut short to fit.
-private struct TitleCut: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 

@@ -17,6 +17,7 @@ import SwiftUI
 /// notch between their corners.
 struct SplitTabItem: View {
     @ObservedObject var browser: Browser
+    @ObservedObject private var selection: ActiveTab
     @ObservedObject var prefs: Preferences
     /// Its pages, in order: two to four. Each half watches its own.
     let pages: [Tab]
@@ -25,10 +26,24 @@ struct SplitTabItem: View {
     let width: CGFloat?
     /// One line's height in the column; the whole strip's across the top.
     let height: CGFloat
-    let live: Bool
+    private let staticLive: Bool
     var focusedID: Tab.ID? = nil
     let interactive: Bool
     let pill: Namespace.ID
+
+    init(browser: Browser, prefs: Preferences, pages: [Tab], width: CGFloat?, height: CGFloat,
+         live: Bool, focusedID: Tab.ID? = nil, interactive: Bool, pill: Namespace.ID) {
+        self.browser = browser
+        self._selection = ObservedObject(wrappedValue: browser.selection)
+        self.prefs = prefs
+        self.pages = pages
+        self.width = width
+        self.height = height
+        self.staticLive = live
+        self.focusedID = focusedID
+        self.interactive = interactive
+        self.pill = pill
+    }
 
     @Environment(\.greys) private var greys
     @State private var hovered: Tab.ID?
@@ -39,7 +54,11 @@ struct SplitTabItem: View {
     /// Across the top, the outline is as tall as a tab's pill (28 points)
     /// rather than the strip, so a pair stands as high as the tabs beside it.
     private var inset: CGFloat { stacked ? 0 : max(0, (height - SplitTabHalf.pillHeight) / 2) }
-    private var focused: Tab.ID? { live ? (focusedID ?? browser.activeID) : nil }
+    private var live: Bool {
+        if interactive { return selection.id.map { id in pages.contains { $0.id == id } } ?? false }
+        return staticLive
+    }
+    private var focused: Tab.ID? { live ? (interactive ? selection.id : (focusedID ?? browser.activeID)) : nil }
 
     var body: some View {
         Group {

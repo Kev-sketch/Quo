@@ -52,18 +52,56 @@ struct WindowRecord: Codable {
 }
 
 /// The browser whose window is in front, for the menus and everything else
-/// that acts on "the" window. It passes on that browser's changes, so a menu
-/// item's state follows the window you are in.
+/// that acts on "the" window. Coalesces menu-bar refreshes over a short idle
+/// window (and flushes immediately if a menu starts tracking) so rapid tab
+/// switches, typing and swiping never rebuild AppKit's menus mid-frame,
+/// without maintaining a brittle allow-list of menu fields.
 @MainActor
 final class Front: ObservableObject {
     static let shared = Front()
     @Published private(set) var browser: Browser?
     private var relay: AnyCancellable?
+    private var refreshWork: DispatchWorkItem?
+    private var menuObserver: NSObjectProtocol?
+
+    private init() {
+        menuObserver = NotificationCenter.default.addObserver(
+            forName: NSMenu.didBeginTrackingNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.flushRefresh() }
+        }
+    }
 
     func set(_ browser: Browser?) {
         guard browser !== self.browser else { return }
         self.browser = browser
-        relay = browser?.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        refreshWork?.cancel()
+        refreshWork = nil
+        relay = browser?.objectWillChange.sink { [weak self] _ in
+            self?.scheduleRefresh()
+        }
+    }
+
+    /// Coalesce menu-bar updates over a short window so bursts of tab switches
+    /// or keystrokes never rebuild AppKit's menus inside an interactive frame.
+    func scheduleRefresh() {
+        refreshWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.refreshWork = nil
+            self.objectWillChange.send()
+        }
+        refreshWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+    }
+
+    private func flushRefresh() {
+        guard let work = refreshWork else { return }
+        work.cancel()
+        refreshWork = nil
+        objectWillChange.send()
     }
 }
 
@@ -230,6 +268,7 @@ enum Browsers {
         browser.window = window
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
+        window.namedColorSpace()
         window.contentView = host
         if popup {
             window.titlebarAppearsTransparent = true

@@ -393,6 +393,12 @@ private struct SiteList: View {
 /// where the store's own button only says "Switch to Chrome".
 struct StoreOffer: View {
     @ObservedObject var browser: Browser
+    @ObservedObject private var selection: ActiveTab
+
+    init(browser: Browser) {
+        self.browser = browser
+        self._selection = ObservedObject(wrappedValue: browser.selection)
+    }
 
     var body: some View {
         if #available(macOS 15.4, *), let tab = browser.active {

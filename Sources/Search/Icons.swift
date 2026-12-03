@@ -218,9 +218,12 @@ final class Favicons {
         guard saving else { return }
         saving = false
         let gone = prune().flatMap { [Favicons.file($0), Favicons.svg($0)] }
-        guard let data = try? JSONEncoder().encode(pages) else { return }
+        // Encoded where it's written: the index of every page's icon is a
+        // few thousand entries, and a page loading shouldn't wait on it.
+        let snapshot = pages
         let folder = Favicons.folder, index = Favicons.index
         let put: @Sendable () -> Void = {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try? data.write(to: index, options: .atomic)
             for file in gone { try? FileManager.default.removeItem(at: file) }

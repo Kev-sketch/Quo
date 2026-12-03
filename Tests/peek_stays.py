@@ -265,13 +265,17 @@ try:
     sv.sp("closeTab", id=grouped); time.sleep(0.4)
     t.ok("groups: its tab put away, the hidden peek goes", not peeked(probe()), probe()["peekFrom"])
 
-    # Kept from the other page of a pair, beside (⌥⌘↩): paired with the
-    # page it came from, not the one in front.
+    # Kept from the other page of a pair, beside (⌥⌘↩): a split holds up to
+    # four pages, so it joins the pair, just after the page it came from,
+    # not after the one in front (Browser.canJoin).
     left, right = pair_and_a_peek()
     sv.sp("focus", id=left); time.sleep(0.4)
     sv.cmd({"do": "ui", "peeklink": "beside"}); time.sleep(0.6)
     pairs = sv.sp("state")["splits"]
-    t.ok("kept beside: paired with the page it came from", any(right in p["tabs"] and left not in p["tabs"] for p in pairs), pairs)
+    joined = [p["tabs"] for p in pairs if right in p["tabs"]]
+    t.ok("kept beside: joins the pair, just after the page it came from",
+         len(pairs) == 1 and len(joined) == 1 and len(joined[0]) == 3
+         and joined[0][:2] == [left, right] and joined[0][2] not in (left, right), pairs)
 finally:
     t.done(); sv.finish()
 sys.exit(1 if t.failed else 0)

@@ -214,16 +214,177 @@ final class TipSpot {
 
 struct TipAnchor: NSViewRepresentable {
     let spot: TipSpot
+    var onAttach: ((NSView) -> Void)? = nil
+    var onDetach: ((NSView) -> Void)? = nil
 
     func makeNSView(context: Context) -> NSView {
         let view = Inert()
         spot.view = view
+        view.onWindow = onAttach
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) { spot.view = view }
+    func updateNSView(_ view: NSView, context: Context) {
+        spot.view = view
+        if let inert = view as? Inert {
+            inert.onWindow = onAttach
+            if view.window != nil, let onAttach { onAttach(view) }
+        }
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: ()) {
+        HoverTip.drop(from: view)
+        TabPreview.drop(from: view)
+    }
+
+    private final class Inert: NSView {
+        var onWindow: ((NSView) -> Void)?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil, let onWindow {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.window != nil else { return }
+                    self.onWindow?(self)
+                }
+            }
+        }
+    }
+}
+
+/// One anchor inside a ScrollView that reports the enclosing NSScrollView's
+/// visible document rect so scroll-to-active skips no-op scroll commits when
+/// the target tab is already completely on screen.
+final class ScrollPortBox {
+    weak var view: NSView?
+    var scrollView: NSScrollView? { view?.enclosingScrollView }
+}
+
+struct ScrollPortAnchor: NSViewRepresentable {
+    let box: ScrollPortBox
+
+    func makeNSView(context: Context) -> NSView {
+        let view = Inert()
+        box.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) { box.view = view }
 
     private final class Inert: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// Smoothly auto-scrolls an enclosing NSScrollView when the user drags a tab
+/// near its top/bottom (sidebar) or left/right (tab strip) edges.
+@MainActor
+final class DragAutoScroller {
+    var onScroll: ((CGFloat) -> Void)?
+    var lastLocation: CGPoint = .zero
+
+    private weak var scrollPort: ScrollPortBox?
+    private weak var browser: Browser?
+    private var vertical = true
+    private var timer: Timer?
+
+    func start(scrollPort: ScrollPortBox?, vertical: Bool, browser: Browser?) {
+        stop()
+        guard let scrollPort else { return }
+        self.scrollPort = scrollPort
+        self.vertical = vertical
+        self.browser = browser
+        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        scrollPort = nil
+        browser = nil
+    }
+
+    private func tick() {
+        guard let scrollView = scrollPort?.scrollView,
+              let window = scrollView.window,
+              let doc = scrollView.documentView else { return }
+        // In production, stop if the mouse button is no longer held.
+        if !Store.testing, NSEvent.pressedMouseButtons & 1 == 0 {
+            stop()
+            return
+        }
+        let screenPoint: NSPoint
+        if let browser {
+            screenPoint = TabDrag.shared.pointer(in: browser)
+        } else {
+            screenPoint = NSEvent.mouseLocation
+        }
+        let winPt = window.convertFromScreen(NSRect(origin: screenPoint, size: .zero)).origin
+        let local = scrollView.convert(winPt, from: nil)
+        let bounds = scrollView.bounds
+        let clip = scrollView.contentView
+
+        let delta: CGFloat
+        if vertical {
+            // Only auto-scroll while the pointer stays in/near the sidebar column.
+            guard local.x >= bounds.minX - 24 && local.x <= bounds.maxX + 24 else { return }
+            let distTop = scrollView.isFlipped ? (local.y - bounds.minY) : (bounds.maxY - local.y)
+            let distBottom = scrollView.isFlipped ? (bounds.maxY - local.y) : (local.y - bounds.minY)
+            let zone = min(44, bounds.height * 0.22)
+            if distTop < zone && distTop > -40 {
+                let t = min(1, max(0, (zone - distTop) / zone))
+                delta = -(3 + 13 * t * t)
+            } else if distBottom < zone && distBottom > -40 {
+                let t = min(1, max(0, (zone - distBottom) / zone))
+                delta = 3 + 13 * t * t
+            } else {
+                return
+            }
+            let maxY = max(0, doc.bounds.height - clip.bounds.height)
+            guard maxY > 0.5 else { return }
+            var origin = clip.bounds.origin
+            let moved: CGFloat
+            if doc.isFlipped {
+                let next = min(maxY, max(0, origin.y + delta))
+                moved = next - origin.y
+                origin.y = next
+            } else {
+                let next = min(maxY, max(0, origin.y - delta))
+                moved = origin.y - next
+                origin.y = next
+            }
+            guard abs(moved) > 0.01 else { return }
+            clip.scroll(to: origin)
+            scrollView.reflectScrolledClipView(clip)
+            onScroll?(moved)
+        } else {
+            guard local.y >= bounds.minY - 24 && local.y <= bounds.maxY + 24 else { return }
+            let distLeft = local.x - bounds.minX
+            let distRight = bounds.maxX - local.x
+            let zone = min(56, bounds.width * 0.15)
+            if distLeft < zone && distLeft > -40 {
+                let t = min(1, max(0, (zone - distLeft) / zone))
+                delta = -(3 + 13 * t * t)
+            } else if distRight < zone && distRight > -40 {
+                let t = min(1, max(0, (zone - distRight) / zone))
+                delta = 3 + 13 * t * t
+            } else {
+                return
+            }
+            let maxX = max(0, doc.bounds.width - clip.bounds.width)
+            guard maxX > 0.5 else { return }
+            var origin = clip.bounds.origin
+            let next = min(maxX, max(0, origin.x + delta))
+            let moved = next - origin.x
+            guard abs(moved) > 0.01 else { return }
+            origin.x = next
+            clip.scroll(to: origin)
+            scrollView.reflectScrolledClipView(clip)
+            onScroll?(moved)
+        }
     }
 }

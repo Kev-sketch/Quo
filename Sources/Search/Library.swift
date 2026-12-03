@@ -186,6 +186,7 @@ struct LibraryStage<Column: View>: View {
     private var extra: CGFloat { Library.rail * share + max(0, reveal.value - total) }
 
     var body: some View {
+        let _ = Bench.count("stage")
         let shown = reveal.value > 0.5 && Library.available(browser)
         ZStack(alignment: .topLeading) {
             column()
@@ -571,11 +572,13 @@ private struct LibrarySpaces: View {
 /// adding this page and managing them at the foot.
 private struct LibraryBookmarks: View {
     @ObservedObject var browser: Browser
+    @ObservedObject private var selection: ActiveTab
     let bookmarks: Bookmarks
     @State private var expanded: Set<Bookmark.ID>
 
     init(browser: Browser, bookmarks: Bookmarks) {
         self.browser = browser
+        self._selection = ObservedObject(wrappedValue: browser.selection)
         self.bookmarks = bookmarks
         _expanded = State(initialValue: BookmarksDropdown.opening(bookmarks.roots))
     }

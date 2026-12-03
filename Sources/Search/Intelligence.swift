@@ -4,6 +4,7 @@ import SwiftUI
 import WebKit
 #if canImport(FoundationModels)
 import FoundationModels
+import os
 #endif
 
 // Apple's own model, the one Apple Intelligence runs on this Mac (macOS 26
@@ -21,9 +22,22 @@ import FoundationModels
 // description instead of a summary. Search's downloaded model (AIEngine)
 // is for asking questions of a page, and stays that.
 enum OnDevice {
-    /// Whether Apple's model can answer now. Asked each time: Apple
-    /// Intelligence can be turned on or off, or still be downloading.
+    /// Whether Apple's model can answer now. Apple Intelligence can be
+    /// turned on or off, or still be downloading, so it's asked again, but
+    /// at most every few seconds: the menu bar is drawn again at each
+    /// switch of tab, its Tidy Tabs item asks, and the answer took about a
+    /// millisecond each time.
     static var available: Bool {
+        asked.withLock { asked in
+            let now = ProcessInfo.processInfo.systemUptime
+            if let (answer, at) = asked, now - at < 5 { return answer }
+            let answer = askModel()
+            asked = (answer, now)
+            return answer
+        }
+    }
+    private static let asked = OSAllocatedUnfairLock<(Bool, TimeInterval)?>(initialState: nil)
+    private static func askModel() -> Bool {
         #if canImport(FoundationModels)
         if #available(macOS 26, *) {
             if case .available = SystemLanguageModel.default.availability { return true }
