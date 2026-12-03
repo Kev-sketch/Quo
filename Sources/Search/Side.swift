@@ -671,16 +671,13 @@ struct SideBar: View {
     /// row (rowItem), so the two can't disagree.
     private func rowKey(_ tab: Tab, index: Int, steps: [CGFloat], faded: Bool, inset: CGFloat = 0,
                         pinned: Bool = false, squares: Int = 0) -> RowKey {
-        let activeID = browser.activeID
         let pair = pinned || !prefs.splitView ? nil : browser.split(for: tab)
         let isRep = pair?.left == tab.id
         let pages = isRep ? (pair?.tabs.compactMap { id in browser.tabs.first { $0.id == id } } ?? []) : []
-        let paired = isRep && pages.count >= 2
-        let live = paired ? (activeID.map { pair!.contains($0) } ?? false) : tab.id == activeID
         let editing = browser.editingTab == tab.id && (browser.renamingTab || !browser.addressBarUp)
         return RowKey(
-            tab: ObjectIdentifier(tab), index: index, count: steps.count, faded: faded, live: live,
-            focused: paired && live ? activeID : nil, pages: pages.map(ObjectIdentifier.init),
+            tab: ObjectIdentifier(tab), index: index, count: steps.count, faded: faded,
+            pages: pages.map(ObjectIdentifier.init),
             icons: icons, height: rowHeight, size: prefs.sideTitle, inset: inset,
             grouping: prefs.usesTabGroups, pinned: pinned, squares: squares, pill: pill,
             editing: editing, selected: browser.selectedTabIDs.contains(tab.id),
@@ -836,7 +833,7 @@ struct SideBar: View {
                     browser: browser,
                     prefs: prefs,
                     tab: tab,
-                    live: tab.id == browser.activeID,
+                    live: false,
                     pill: pill,
                     width: cells[index].width,
                     height: cells[index].height
@@ -913,11 +910,11 @@ struct SideBar: View {
                     Group {
                         if icons {
                             IconTile(browser: browser, prefs: prefs, tab: tab,
-                                     live: tab.id == browser.activeID, pill: pill,
+                                     live: false, pill: pill,
                                      close: { browser.close(tab) })
                         } else {
                             SideRow(browser: browser, prefs: prefs, tab: tab,
-                                    live: tab.id == browser.activeID, pill: pill,
+                                    live: false, pill: pill,
                                     close: { browser.close(tab) })
                                 .padding(.leading, CGFloat(depth) * PinFolderHeading.indent)
                         }
@@ -1043,11 +1040,11 @@ struct SideBar: View {
                 Group {
                     if icons {
                         IconTile(browser: browser, prefs: prefs, tab: tab,
-                                 live: tab.id == browser.activeID, pill: pill,
+                                 live: false, pill: pill,
                                  close: { browser.close(tab) })
                     } else {
                         SideRow(browser: browser, prefs: prefs, tab: tab,
-                                live: tab.id == browser.activeID, pill: pill,
+                                live: false, pill: pill,
                                 close: { browser.close(tab) })
                     }
                 }
@@ -1122,7 +1119,7 @@ struct SideBar: View {
             }
             RowSlot(key: rowKey(tab, index: index, steps: looseSteps, faded: crossing?.tab == tab.id)) {
                 rowItem(tab, tabs: browser.tabs, splits: browser.splits,
-                        activeID: browser.activeID, interactive: true, pill: pill,
+                        activeID: nil, interactive: true, pill: pill,
                         close: { browser.closeTab(tab) })
                 // Positions here are among the loose rows; the pinned block
                 // sits in front of them in the real list.
@@ -1175,7 +1172,7 @@ struct SideBar: View {
             ForEach(Array(members.enumerated()), id: \.element.id) { index, tab in
                 RowSlot(key: rowKey(tab, index: index, steps: memberSteps, faded: crossing?.tab == tab.id, inset: inset)) {
                 rowItem(tab, tabs: browser.tabs, splits: browser.splits,
-                        activeID: browser.activeID, interactive: true, pill: pill,
+                        activeID: nil, interactive: true, pill: pill,
                         close: { browser.closeTab(tab) })
                     .padding(.leading, inset)
                     .modifier(Carried(index: index, steps: memberSteps, vertical: true,
@@ -1680,9 +1677,6 @@ private struct RowKey: Equatable {
     let index: Int
     let count: Int
     let faded: Bool
-    let live: Bool
-    /// The page in front of a pair that is lit.
-    let focused: Tab.ID?
     let pages: [ObjectIdentifier]
     let icons: Bool
     let height: CGFloat

@@ -375,7 +375,7 @@ struct TabBar: View {
         return StripSlot(key: stripKey(tab, index: index, steps: steps, group: group, each: each, room: room)) {
             let pair = browser.prefs.splitView ? browser.split(for: tab) : nil
             let isPairRepresentative = pair?.left == tab.id
-            rowItem(tab, in: browser.tabs, splits: browser.splits, activeID: browser.activeID,
+            rowItem(tab, in: browser.tabs, splits: browser.splits, activeID: nil,
                     width: each, room: room,
                     height: Metrics.strip, interactive: true, pill: pill)
                 .background {
@@ -400,16 +400,14 @@ struct TabBar: View {
     }
 
     private func stripKey(_ tab: Tab, index: Int, steps: [CGFloat], group: UUID?, each: CGFloat, room: CGFloat) -> StripKey {
-        let activeID = browser.activeID
         let pair = browser.prefs.splitView ? browser.split(for: tab) : nil
         let isRep = pair?.left == tab.id
         let pages = isRep ? (pair?.tabs.compactMap { id in browser.tabs.first { $0.id == id } } ?? []) : []
         let paired = isRep && pages.count >= 2
-        let live = paired ? (activeID.map { pair!.contains($0) } ?? false) : tab.id == activeID
         let editing = paired ? pages.contains { browser.editingTab == $0.id } : browser.editingTab == tab.id
         return StripKey(
             tab: ObjectIdentifier(tab), index: index, count: steps.count, each: each, room: room,
-            group: group, live: live, focused: paired && live ? activeID : nil,
+            group: group,
             pages: pages.map(ObjectIdentifier.init), splitView: browser.prefs.splitView,
             grouping: browser.prefs.usesTabGroups, editing: editing,
             lettering: browser.editingPin == tab.id,
@@ -778,8 +776,6 @@ private struct StripKey: Equatable {
     let each: CGFloat
     let room: CGFloat
     let group: UUID?
-    let live: Bool
-    let focused: Tab.ID?
     let pages: [ObjectIdentifier]
     let splitView: Bool
     let grouping: Bool

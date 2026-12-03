@@ -197,7 +197,7 @@ final class Browser: NSObject, ObservableObject {
                 if let newTab, !newTab.isActive { newTab.isActive = true }
             }
             selection.id = activeID
-            if Front.shared.browser === self { Front.shared.scheduleCheck() }
+            if Front.shared.browser === self { Front.shared.scheduleRefresh() }
             syncWindowTitle()
             handBackFocus()
             // Notify whole-window Browser observers ONLY when something that

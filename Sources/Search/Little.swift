@@ -310,7 +310,7 @@ final class LittleWindow: NSObject, NSWindowDelegate {
                 TabSwitcherOverlay(
                     switcher: LittleWindow.switcher,
                     tab: { id in LittleWindow.holding(id)?.tab ?? LittleWindow.planet?.tabs.first { $0.id == id } },
-                    current: id, host: id,
+                    current: { id }, host: id,
                     pick: { LittleWindow.commit(picking: $0) }
                 )
             })
