@@ -388,7 +388,7 @@ struct TabBar: View {
                                   groupDestination: { source, point in destination(source, at: point) },
                                   loose: group == nil && browser.prefs.usesTabGroups && tab.pin == nil ? looseFrames : nil,
                                   outside: { browser.dragOut(tab) }, browser: browser, tab: tab,
-                                  holding: { carrying = $0 }) {
+                                  holding: { carrying = $0 }, scrollPort: scrollPort) {
                     if browser.prefs.usesTabGroups && tab.pin == nil {
                         browser.move(tab, within: group, to: $0)
                     } else {
@@ -1190,6 +1190,9 @@ struct Carried: ViewModifier {
     /// Told when the tab is picked up and when it is put down, called off
     /// or cancelled: the row it is carried along can show its tabs' shapes.
     var holding: ((Bool) -> Void)? = nil
+    /// Enclosing ScrollView anchor, so dragging near its leading or trailing
+    /// edge smoothly auto-scrolls the list under the pointer.
+    var scrollPort: ScrollPortBox? = nil
     let move: (Int) -> Void
 
     @State private var held = false
@@ -1210,8 +1213,27 @@ struct Carried: ViewModifier {
     /// Cancelled with Escape: put down until the hand lets go, not picked
     /// up again by its next move.
     @State private var escaped = false
+    @State private var scroller = DragAutoScroller()
 
     func body(content: Content) -> some View {
+        // Keep the auto-scroller wired to the latest index/steps/closures
+        // without mutating SwiftUI state during body evaluation.
+        scroller.onScroll = { moved in
+            guard held, !escaped else { return }
+            travel += moved
+            var loc = scroller.lastLocation
+            if vertical { loc.y += moved } else { loc.x += moved }
+            scroller.lastLocation = loc
+            let crossed = cross?(loc) == true
+            if crossed { return }
+            if let browser, let tab, browser.prefs.usesTabGroups, tab.pin == nil,
+               browser.group(of: tab) != nil || groupDestination?(tab, loc) != nil { return }
+            let target = Carried.slot(at: start + travel, carrying: index, in: steps)
+            if target != index {
+                reordered = true
+                withAnimation(Motion.settle) { move(target) }
+            }
+        }
         // What it has travelled, less the ground its new place has already
         // given it: until its origin is read, the frame after pick-up, before
         // it has gone anywhere.
@@ -1273,7 +1295,9 @@ struct Carried: ViewModifier {
                             start = Carried.leading(of: index, in: steps)
                             origin = nil
                             CarryGuard.open(ticket, end: callOff)
+                            scroller.start(scrollPort: scrollPort, vertical: vertical, browser: browser)
                         }
+                        scroller.lastLocation = value.location
                         travel = vertical ? value.translation.height : value.translation.width
                         // Asked every move, so the block it left lets go
                         // of it as soon as it is elsewhere.
@@ -1299,6 +1323,7 @@ struct Carried: ViewModifier {
                         }
                     }
                     .onEnded { value in
+                        scroller.stop()
                         escaped = false
                         TabLift.shared.put()
                         // Already put down (see callOff): a press that
@@ -1353,9 +1378,13 @@ struct Carried: ViewModifier {
             }
             // Its row gone with the button still down, by closing it or by
             // the drop itself: nothing here will hear the rest of the drag.
-            .onDisappear { if lifted { TabLift.shared.put() } }
+            .onDisappear {
+                scroller.stop()
+                if lifted { TabLift.shared.put() }
+            }
             .onReceive(TabDrag.shared.$cancelledID) { id in
                 guard id == tab?.id, held else { return }
+                scroller.stop()
                 CarryGuard.close(ticket)
                 escaped = true
                 TabLift.shared.put()
@@ -1421,6 +1450,7 @@ struct Carried: ViewModifier {
     /// it is, nothing dropped across, the split it may have been showing
     /// let go of. After a real end, held is already false and this is nothing.
     private func callOff() {
+        scroller.stop()
         CarryGuard.close(ticket)
         escaped = false
         guard held else { return }

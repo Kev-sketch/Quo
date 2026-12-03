@@ -69,6 +69,38 @@ final class LongListDragTests: XCTestCase {
         XCTAssertNil(browser.editingTab)
     }
 
+    func testSidebarAutoScrollsPastFoldWhileDraggingNearBottomEdge() async throws {
+        let browser = makeBrowser(count: 60, sidebar: true)
+        let dragged = browser.tabs[1]
+        browser.select(browser.tabs[5])
+        let window = makeWindow(root: SideBar(browser: browser, prefs: browser.prefs),
+                                width: browser.prefs.sideWidth, height: 500)
+        try await settle()
+
+        let start = NSPoint(x: 70, y: window.frame.height - Metrics.strip - 14 - 30)
+        // Hold near the bottom edge of the scroll view (foot is ~46pt tall).
+        let bottomEdge = NSPoint(x: 70, y: 62)
+        try await send(.leftMouseDown, at: start, in: window)
+        for step in 1...8 {
+            let y = start.y + (bottomEdge.y - start.y) * CGFloat(step) / 8.0
+            try await send(.leftMouseDragged, at: NSPoint(x: 70, y: y), in: window)
+        }
+        // Hold steady near the bottom edge so auto-scroll advances below the fold.
+        try await Task.sleep(for: .milliseconds(500))
+        let beforeNudge = try XCTUnwrap(browser.tabs.firstIndex { $0.id == dragged.id })
+        // Small nudge to confirm DragGesture.onChanged doesn't jump or double-count scroll delta.
+        try await send(.leftMouseDragged, at: NSPoint(x: 70, y: bottomEdge.y - 2), in: window)
+        let afterNudge = try XCTUnwrap(browser.tabs.firstIndex { $0.id == dragged.id })
+        try await send(.leftMouseUp, at: NSPoint(x: 70, y: bottomEdge.y - 2), in: window)
+        try await settle()
+
+        let finalIndex = try XCTUnwrap(browser.tabs.firstIndex { $0.id == dragged.id })
+        XCTAssertGreaterThan(beforeNudge, 16, "auto-scroll carried row past the initial fold (beforeNudge=\(beforeNudge), afterNudge=\(afterNudge))")
+        XCTAssertLessThanOrEqual(abs(afterNudge - beforeNudge), 2, "nudging mouse after auto-scroll must not jump (before=\(beforeNudge), after=\(afterNudge))")
+        XCTAssertEqual(finalIndex, afterNudge, "releasing keeps the row where auto-scroll placed it")
+        XCTAssertEqual(browser.tabs.count, 60)
+    }
+
     func testSidebarRowSplitDragWith55Tabs() async throws {
         let browser = makeBrowser(count: 55, sidebar: true, splitView: true)
         let t = browser.tabs

@@ -899,7 +899,7 @@ struct SideBar: View {
                         // before another (PinTree.folderPlace).
                         .modifier(Carried(index: index, steps: lineSteps, vertical: true, space: "listed",
                                           cross: { folderMoveCross(folder, $0) },
-                                          land: { folderMoveLand(folder, $0) }) { _ in })
+                                          land: { folderMoveLand(folder, $0) }, scrollPort: scrollPort) { _ in })
                 case .item(let item, _, let depth):
                     // A live folder's post: opened, never carried.
                     FeedItemRow(browser: browser, prefs: prefs, item: item, depth: depth, compact: icons)
@@ -938,7 +938,8 @@ struct SideBar: View {
                     .modifier(Carried(index: index, steps: lineSteps, vertical: true,
                                       space: "listed",
                                       cross: { folderCross(tab, $0) },
-                                      land: { folderLand(tab, $0) }, faded: crossing?.tab == tab.id) { _ in })
+                                      land: { folderLand(tab, $0) }, faded: crossing?.tab == tab.id,
+                                      scrollPort: scrollPort) { _ in })
                 }
             }
         }
@@ -1051,7 +1052,8 @@ struct SideBar: View {
                     .modifier(Carried(index: index, steps: pinSteps, vertical: true,
                                       space: "listed",
                                       cross: { cross(tab, $0, from: .listed) },
-                                      land: { land(tab, $0) }, faded: crossing?.tab == tab.id) {
+                                      land: { land(tab, $0) }, faded: crossing?.tab == tab.id,
+                                      scrollPort: scrollPort) {
                         browser.moveDisplayedTab(tab, to: $0 + squares)
                     })
                 }
@@ -1129,7 +1131,8 @@ struct SideBar: View {
                                   loose: prefs.usesTabGroups ? looseFrames : nil,
                                   outside: { browser.dragOut(tab) }, browser: browser, tab: tab,
                                   cross: { cross(tab, $0, from: .rows) },
-                                  land: { land(tab, $0) }, faded: crossing?.tab == tab.id) {
+                                  land: { land(tab, $0) }, faded: crossing?.tab == tab.id,
+                                  scrollPort: scrollPort) {
                     if prefs.usesTabGroups {
                         browser.move(tab, within: nil, to: $0)
                     } else {
@@ -1180,7 +1183,8 @@ struct SideBar: View {
                                       groupDestination: { source, point in destination(source, at: point) },
                                       outside: { browser.dragOut(tab) }, browser: browser, tab: tab,
                                       cross: { cross(tab, $0, from: .rows) },
-                                      land: { land(tab, $0) }, faded: crossing?.tab == tab.id) {
+                                      land: { land(tab, $0) }, faded: crossing?.tab == tab.id,
+                                      scrollPort: scrollPort) {
                         browser.move(tab, within: group.id, to: $0)
                     })
                 }
