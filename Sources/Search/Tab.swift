@@ -2727,8 +2727,12 @@ final class PageView: WKWebView {
         }
         // Go to razegrowth.com, as Chrome has it, over Search with: the
         // words chosen, when they are an address the field would take.
-        // WebKit names them in its own Look Up item, there as the menu is.
-        if let place = PageView.address(in: menu) {
+        // WebKit names them in its own Look Up item, there as the menu is;
+        // a link's menu has none, and the page said them as it was asked
+        // for (ImageRelay). An email address goes to its site.
+        let chosen = keptSelection
+        keptSelection = nil
+        if let place = PageView.address(in: menu) ?? chosen.flatMap(PageView.address(from:)) {
             let go = NSMenuItem(title: "Go to \(PageView.shown(place))", action: #selector(goToSelection(_:)), keyEquivalent: "")
             go.identifier = NSUserInterfaceItemIdentifier("SearchGoToSelection")
             go.target = self
@@ -2882,6 +2886,9 @@ final class PageView: WKWebView {
     /// The picture under the right-click, when this menu is WebKit's over
     /// one (see ImageRelay), or nil.
     var keptImage: URL?
+    /// The words chosen under the right-click (ImageRelay), for Go to … on
+    /// a menu WebKit doesn't name them in: a link's. Read once.
+    var keptSelection: String?
     /// Copy Image (true) or Download Image (false), this app's own.
     var onImage: ((URL, Bool) -> Void)?
 
@@ -2924,6 +2931,12 @@ final class PageView: WKWebView {
     }
 
     static func address(from words: String) -> URL? {
+        // An email address: its site (hello@raze.com goes to raze.com).
+        if let at = words.lastIndex(of: "@"), !words.contains(where: \.isWhitespace),
+           words.firstIndex(of: "@") == at, at != words.startIndex {
+            let domain = words[words.index(after: at)...].trimmingCharacters(in: CharacterSet(charactersIn: ".,;:)>]"))
+            return address(from: domain)
+        }
         guard !words.hasSuffix("…"), !words.contains("@"),
               let url = Address.url(from: words), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               let host = url.host(), host.contains(".") || host == "localhost" else { return nil }

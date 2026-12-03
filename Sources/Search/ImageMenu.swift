@@ -41,13 +41,17 @@ final class ImageRelay: NSObject, WKScriptMessageHandler {
         // A right-click of yours only: a page can dispatch one itself, and
         // would open this menu whenever it liked — under your next click.
         if (!e.isTrusted) return;
-        var el = e.target;
-        while (el && el.tagName !== 'IMG') el = el.parentElement;
-        if (!el) return;
         // WebKit's own menu only steps aside when there is a way to ask for
         // this one — otherwise a right-click shows nothing at all.
         var relay = window.webkit && webkit.messageHandlers && webkit.messageHandlers.officeImages;
         if (!relay) return;
+        // The words chosen, for this menu's Go to …: a link's menu has no
+        // Look Up item to read them from (PageView). Said every time, so
+        // the last menu's never stands in for this one's.
+        relay.postMessage({ selected: String(window.getSelection ? getSelection() : '').trim().slice(0, 300) });
+        var el = e.target;
+        while (el && el.tagName !== 'IMG') el = el.parentElement;
+        if (!el) return;
         // Only an address this menu will act on takes WebKit's own menu
         // away; any other scheme keeps it, rather than getting nothing.
         var src = el.currentSrc && el.naturalWidth >= 2 && /^(https?|data|blob):/i.test(el.currentSrc) ? el.currentSrc : '';
@@ -87,6 +91,14 @@ final class ImageRelay: NSObject, WKScriptMessageHandler {
         _ controller: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
+        // The words chosen when the menu was asked for (see watch), for its
+        // Go to … when WebKit's menu doesn't name them.
+        if let body = message.body as? [String: Any], let words = body["selected"] as? String {
+            MainActor.assumeIsolated { [weak self] in
+                self?.tab?.built?.keptSelection = words.isEmpty ? nil : String(words.prefix(300))
+            }
+            return
+        }
         // WebKit's own menu, over a picture it keeps it for (see watch): the
         // picture its Copy Image and Download Image are to act on, or none.
         if let body = message.body as? [String: Any], body["kept"] as? Bool == true {

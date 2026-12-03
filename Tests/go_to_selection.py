@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Go to … in a page's menu, as Chrome has it: an address chosen on a page
-is offered by name, and opens in a new tab beside it. Words that aren't an
-address, or an email address, offer nothing.
+is offered by name, and opens in a new tab beside it. An email address
+offers its site, a link's own (a mailto:) included, whose menu WebKit
+doesn't name the words in. Words that aren't an address offer nothing.
 
 Build first (`./build.sh`), then `python3 Tests/go_to_selection.py`. A hidden
 probe, a page of its own, the right-click as WebKit gets one (the bench's
@@ -20,11 +21,14 @@ sv.use("go-to-selection")
 t = sv.T()
 
 
-def choose(page, words, pick):
-    """Select `words` on the page, right-click them, and pick `pick`."""
+def choose(page, words, pick, linked=False):
+    """Select `words` on the page, right-click them, and pick `pick`.
+    `linked`: the words are a mailto: link, as an email address often is."""
+    html = ('<p style="font:20px sans-serif;margin:40px">Mail <a href="mailto:ed@razegrowth.com">ed@razegrowth.com</a></p>'
+            if linked else '<p style="font:20px sans-serif;margin:40px">Mail ed@razegrowth.com or visit example.com and hello world</p>')
     js = f"""(() => {{
-      document.body.innerHTML = '<p style="font:20px sans-serif;margin:40px">Mail ed@razegrowth.com or visit example.com and hello world</p>';
-      const p = document.querySelector('p'), text = p.firstChild, at = text.data.indexOf({json.dumps(words)});
+      document.body.innerHTML = {json.dumps(html)};
+      const p = document.querySelector({json.dumps('a' if linked else 'p')}), text = p.firstChild, at = text.data.indexOf({json.dumps(words)});
       const range = document.createRange(); range.setStart(text, at); range.setEnd(text, at + {len(words)});
       const s = getSelection(); s.removeAllRanges(); s.addRange(range);
       const r = range.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];
@@ -47,7 +51,10 @@ try:
     r = choose(page, "hello world", "nothing")
     t.ok("words that aren't an address: no Go to", not any(m.startswith("Go to") for m in r.get("menu", [])), r.get("menu"))
     r = choose(page, "ed@razegrowth.com", "nothing")
-    t.ok("an email address: no Go to", not any(m.startswith("Go to") for m in r.get("menu", [])), r.get("menu"))
+    t.ok("an email address: Go to its site", "Go to razegrowth.com" in r.get("menu", []), r.get("menu"))
+    r = choose(page, "ed@razegrowth.com", "nothing", linked=True)
+    t.ok("an email address that is a link: Go to its site, in the link's menu",
+         "Go to razegrowth.com" in r.get("menu", []), r.get("menu"))
 finally:
     t.done()
     sv.finish()
