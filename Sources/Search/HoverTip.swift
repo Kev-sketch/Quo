@@ -214,14 +214,62 @@ final class TipSpot {
 
 struct TipAnchor: NSViewRepresentable {
     let spot: TipSpot
+    var onAttach: ((NSView) -> Void)? = nil
+    var onDetach: ((NSView) -> Void)? = nil
 
     func makeNSView(context: Context) -> NSView {
         let view = Inert()
         spot.view = view
+        view.onWindow = onAttach
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) { spot.view = view }
+    func updateNSView(_ view: NSView, context: Context) {
+        spot.view = view
+        if let inert = view as? Inert {
+            inert.onWindow = onAttach
+            if view.window != nil, let onAttach { onAttach(view) }
+        }
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: ()) {
+        HoverTip.drop(from: view)
+        TabPreview.drop(from: view)
+    }
+
+    private final class Inert: NSView {
+        var onWindow: ((NSView) -> Void)?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil, let onWindow {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.window != nil else { return }
+                    self.onWindow?(self)
+                }
+            }
+        }
+    }
+}
+
+/// One anchor inside a ScrollView that reports the enclosing NSScrollView's
+/// visible document rect so scroll-to-active skips no-op scroll commits when
+/// the target tab is already completely on screen.
+final class ScrollPortBox {
+    weak var view: NSView?
+    var scrollView: NSScrollView? { view?.enclosingScrollView }
+}
+
+struct ScrollPortAnchor: NSViewRepresentable {
+    let box: ScrollPortBox
+
+    func makeNSView(context: Context) -> NSView {
+        let view = Inert()
+        box.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) { box.view = view }
 
     private final class Inert: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }

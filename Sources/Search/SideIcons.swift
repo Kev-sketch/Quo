@@ -85,12 +85,25 @@ struct IconTile: View {
     @ObservedObject var browser: Browser
     @ObservedObject var prefs: Preferences
     @ObservedObject var tab: Tab
-    let live: Bool
+    private let staticLive: Bool
     let pill: Namespace.ID
     let close: () -> Void
     var interactive = true
     /// Half of a pair: the pair's tile draws the ground and the edge.
     var half = false
+    private var live: Bool { interactive && !half ? tab.isActive : staticLive }
+
+    init(browser: Browser, prefs: Preferences, tab: Tab, live: Bool, pill: Namespace.ID,
+         close: @escaping () -> Void, interactive: Bool = true, half: Bool = false) {
+        self.browser = browser
+        self.prefs = prefs
+        self.tab = tab
+        self.staticLive = live
+        self.pill = pill
+        self.close = close
+        self.interactive = interactive
+        self.half = half
+    }
 
     @State private var hovering = false
     @State private var selectedOnPress = false
@@ -251,19 +264,36 @@ private struct CornerSpeaker: View {
 /// row is.
 struct IconPair: View {
     @ObservedObject var browser: Browser
+    @ObservedObject private var selection: ActiveTab
     @ObservedObject var prefs: Preferences
     /// Its pages, in order. Each half watches its own.
     let pages: [Tab]
-    let live: Bool
+    private let staticLive: Bool
     var focusedID: Tab.ID? = nil
     let interactive: Bool
     let pill: Namespace.ID
+
+    init(browser: Browser, prefs: Preferences, pages: [Tab], live: Bool, focusedID: Tab.ID? = nil,
+         interactive: Bool, pill: Namespace.ID) {
+        self.browser = browser
+        self._selection = ObservedObject(wrappedValue: browser.selection)
+        self.prefs = prefs
+        self.pages = pages
+        self.staticLive = live
+        self.focusedID = focusedID
+        self.interactive = interactive
+        self.pill = pill
+    }
 
     @Environment(\.greys) private var greys
     /// Carried and about to come apart: the half that stays dims.
     @ObservedObject private var separation = PairSeparation.shared
 
-    private var focused: Tab.ID? { live ? (focusedID ?? browser.activeID) : nil }
+    private var live: Bool {
+        if interactive { return selection.id.map { id in pages.contains { $0.id == id } } ?? false }
+        return staticLive
+    }
+    private var focused: Tab.ID? { live ? (interactive ? selection.id : (focusedID ?? browser.activeID)) : nil }
     private var first: Tab.ID? { pages.first?.id }
     private var last: Tab.ID? { pages.last?.id }
 

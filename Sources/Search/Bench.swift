@@ -1430,6 +1430,47 @@ final class Bench {
                 }
             }
 
+        case "churn":
+            // For `seconds`, while the script does what it likes in other
+            // requests: how many times each counted view was built, every
+            // change the window, its tabs and the settings announced (with
+            // who announced it, from the stack), and how long each pass of
+            // the main run loop took. Test runs only.
+            guard Store.testing else { answer(["error": "churn is for test runs"]); return }
+            let seconds = request["seconds"] as? Double ?? 5
+            // Reading the stack is slow, slower than what's measured: off
+            // when the timings matter.
+            let stacks = request["stacks"] as? Bool ?? true
+            var heard: [String: Int] = [:]
+            var bag = Set<AnyCancellable>()
+            func listen<P: Publisher>(_ publisher: P, _ who: String) where P.Failure == Never {
+                publisher.sink { _ in
+                    guard stacks else { heard[who, default: 0] += 1; return }
+                    // Past Combine and the property wrapper, to whoever set it.
+                    let stack = Thread.callStackSymbols.dropFirst(2).compactMap { line -> String? in
+                        let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+                        guard parts.count > 3, parts[1] == "Search" else { return nil }
+                        return String(parts[3])
+                    }.filter { !$0.contains("Bench") }.prefix(5)
+                    heard[who + " | " + stack.joined(separator: " < "), default: 0] += 1
+                }.store(in: &bag)
+            }
+            listen(browser.objectWillChange, "browser")
+            listen(browser.selection.objectWillChange, "selection")
+            listen(browser.prefs.objectWillChange, "prefs")
+            for tab in browser.tabs { listen(tab.objectWillChange, "tab") }
+            let clock = LoopClock()
+            Bench.bodies = [:]
+            clock.start()
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                clock.stop()
+                bag.removeAll()
+                answer(["bodies": Bench.bodies, "heard": heard,
+                        "loopMs": LoopClock.summary(clock.unmarked), "passes": clock.unmarked.count,
+                        "over8ms": clock.unmarked.filter { $0 > 8.3 }.count,
+                        "worst": Array(clock.unmarked.sorted(by: >).prefix(40))])
+            }
+
         case "hoversweep":
             // The pointer taken down the column's rows and back, one row a
             // frame, for what each crossing costs: how many rows were built

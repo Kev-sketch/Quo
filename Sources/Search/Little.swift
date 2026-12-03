@@ -283,6 +283,7 @@ final class LittleWindow: NSObject, NSWindowDelegate {
             backing: .buffered, defer: false
         )
         super.init()
+        window.namedColorSpace()
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
@@ -988,10 +989,17 @@ private struct LittleToast: View {
 /// it. Its tabs, checks and passwords are the browser's, as in any window.
 struct PopupWindowView: View {
     @ObservedObject var browser: Browser
+    @ObservedObject private var selection: ActiveTab
     /// Appearance › Size was Roomy when it opened: the taller bar, as the
     /// small window for a link has (the window's buttons are placed to match,
     /// see Browsers.open).
     var roomy = false
+
+    init(browser: Browser, roomy: Bool = false) {
+        self.browser = browser
+        self._selection = ObservedObject(wrappedValue: browser.selection)
+        self.roomy = roomy
+    }
 
     var body: some View {
         if let tab = browser.active {

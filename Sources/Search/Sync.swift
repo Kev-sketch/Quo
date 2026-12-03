@@ -177,6 +177,11 @@ final class Sync: ObservableObject {
     private var pending: DispatchWorkItem?
     private var watchers: [String: DispatchSourceFileSystemObject] = [:]
     private var running = false
+    /// Which of the other devices' history records each scope's history last
+    /// took in, by when each was written.
+    private var tookHistory: [String: HistoryHeard] = [:]
+    /// This Mac's history as it was when a look found nothing to send.
+    private var sentHistory: [String: HistoryLooked] = [:]
     /// A pass wanted while one ran (a page sent): another once it's done.
     private var again = false
 
@@ -314,6 +319,8 @@ final class Sync: ObservableObject {
     }
 
     private func stop() {
+        tookHistory = [:]
+        sentHistory = [:]
         bag.removeAll()
         timer?.invalidate()
         timer = nil
@@ -571,6 +578,8 @@ final class Sync: ObservableObject {
                 // the old one is forgotten, and it joins the new one's as a
                 // Mac joining, never pouring one account into the other.
                 if try await store.prepare() {
+                    tookHistory = [:]
+                    sentHistory = [:]
                     for scope in scopes { try? FileManager.default.removeItem(at: Sync.stateFile(scope)) }
                 }
                 try await store.fetchChanges()
@@ -637,12 +646,33 @@ final class Sync: ObservableObject {
                     let scope = SyncHistory.scope(Sync.scope(profile.id))
                     let history = Profiles.history(profile.id)
                     guard !history.stillLoading else { continue }
-                    Sync.takeHistory(SyncHistory.others(store.files(in: scope), scope: scope, device: device), into: history)
+                    // Read and taken in only when another device's record
+                    // changed: each is thousands of pages, decoded and parsed
+                    // on this thread, and taking the same ones again changes
+                    // nothing.
+                    let theirs = store.files(in: scope).filter { $0.device != device }
+                    let heard = HistoryHeard(history: ObjectIdentifier(history),
+                                             records: Dictionary(theirs.map { ($0.device, $0.written) }) { a, _ in a })
+                    if tookHistory[scope] != heard {
+                        Sync.takeHistory(SyncHistory.others(theirs, scope: scope, device: device), into: history)
+                        tookHistory[scope] = heard
+                    }
                     guard problem == nil, historyShared else { continue }
-                    let mine = history.handed(), forgets = history.forgets
-                    guard !mine.isEmpty || !forgets.isEmpty,
-                          SyncHistory.due(store.file(scope: scope, device: device), visits: mine, forgets: forgets,
-                                          name: Sync.macName, now: now) else { continue }
+                    // This Mac's own, looked at again only once something
+                    // changed since a look that found nothing to send.
+                    let own = store.file(scope: scope, device: device)
+                    let forgets = history.forgets
+                    let looked = HistoryLooked(history: ObjectIdentifier(history), revision: history.revision,
+                                               written: own?.written, forgets: forgets)
+                    guard sentHistory[scope] != looked else { continue }
+                    let mine = history.handed()
+                    guard !mine.isEmpty || !forgets.isEmpty else { sentHistory[scope] = looked; continue }
+                    guard SyncHistory.due(own, visits: mine, forgets: forgets, name: Sync.macName, now: now) else {
+                        // The same as what's there, rather than only too soon
+                        // to send: nothing to look at until something changes.
+                        if let own, now - own.written >= SyncHistory.every { sentHistory[scope] = looked }
+                        continue
+                    }
                     let file = SyncHistory.file(device: device, name: Sync.macName, scope: scope, visits: mine, forgets: forgets, now: now)
                     do { try await store.save(file) } catch {
                         problem = SyncCloud.describe(error)
@@ -840,4 +870,20 @@ final class Sync: ObservableObject {
         let with = others.isEmpty ? "no other device yet" : "with " + SyncTabs.once(others).joined(separator: ", ")
         return "\(place) · \(with) · \(SyncTabs.synced(lastSynced))"
     }
+}
+
+/// The other devices' history records a history took in, by when each was
+/// written (Sync.cloudPass).
+private struct HistoryHeard: Equatable {
+    let history: ObjectIdentifier
+    let records: [String: Double]
+}
+
+/// This Mac's history and its record, as a look that found nothing to send
+/// saw them (Sync.cloudPass).
+private struct HistoryLooked: Equatable {
+    let history: ObjectIdentifier
+    let revision: Int
+    let written: Double?
+    let forgets: HistoryForgets
 }

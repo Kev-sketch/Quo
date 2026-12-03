@@ -7,6 +7,7 @@ import SwiftUI
 /// stage says the pages are.
 struct SplitStage: View {
     @ObservedObject var browser: Browser
+    @ObservedObject private var selection: ActiveTab
     /// Each page's corners, as a card (see CardEdge).
     var corner: CGFloat = 0
     /// The page lent to WebKit's full screen window, as the window has it:
@@ -14,10 +15,17 @@ struct SplitStage: View {
     /// ContentView.immersing), never on the stage's own.
     var immersed: Tab.ID? = nil
     @ObservedObject private var drag = TabDrag.shared
-    /// Where each page on screen is, as the stage last said.
-    @State private var frames: [Tab.ID: CGRect] = [:]
+    /// Where each slot on screen is, as the stage last said.
+    @State private var frames: [CGRect] = []
     /// The page under the pointer, with two up.
     @State private var hovered: Tab.ID?
+
+    init(browser: Browser, corner: CGFloat = 0, immersed: Tab.ID? = nil) {
+        self.browser = browser
+        self._selection = ObservedObject(wrappedValue: browser.selection)
+        self.corner = corner
+        self.immersed = immersed
+    }
 
     var body: some View {
         let split = browser.activeSplit
@@ -53,8 +61,10 @@ struct SplitStage: View {
         )
         .overlay(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
-                ForEach(shown) { tab in
-                    if let frame = frames[tab.id] {
+                ForEach(shown.indices, id: \.self) { index in
+                    let tab = shown[index]
+                    if index < frames.count, frames[index].width > 0 {
+                        let frame = frames[index]
                         PaneLayers(browser: browser, tab: tab, paired: shown.count > 1, width: frame.width,
                                    hovered: hovered == tab.id, corner: corner)
                             .frame(width: frame.width, height: frame.height)
@@ -66,7 +76,7 @@ struct SplitStage: View {
                 // page opens as a tab of its own, out of the split, and ⌘K
                 // goes to any tab. ⌘L stays over the page it will change.
                 if shown.count > 1, browser.fieldOverStage {
-                    let whole = shown.compactMap { frames[$0.id] }.reduce(CGRect.null) { $0.union($1) }
+                    let whole = frames.prefix(shown.count).filter { $0.width > 0 }.reduce(CGRect.null) { $0.union($1) }
                     if !whole.isNull {
                         Omnibox(browser: browser, over: true, fitted: true)
                             .frame(width: whole.width, height: whole.height)
@@ -77,7 +87,9 @@ struct SplitStage: View {
                 // or has stopped: where letting go would split it. Gone once
                 // the split itself is shown.
                 if drag.preview == nil, let over = drag.over, over.browserID == ObjectIdentifier(browser),
-                   let frame = frames[over.targetID] {
+                   let idx = shown.firstIndex(where: { $0.id == over.targetID }),
+                   idx < frames.count, frames[idx].width > 0 {
+                    let frame = frames[idx]
                     SplitDropHint(width: frame.width)
                         .frame(width: frame.width, height: frame.height)
                         .offset(x: frame.minX, y: frame.minY)
@@ -142,7 +154,7 @@ private struct PaneLayers: View {
     /// The page's corners, for Search's own pages drawn here (see InternalPages.swift).
     var corner: CGFloat = 0
 
-    private var focused: Bool { browser.activeID == tab.id }
+    private var focused: Bool { tab.isActive }
 
     /// Whose page the other one is, said on the page itself: under the
     /// pointer, or all the time while the tabs are folded away and nothing
@@ -178,8 +190,10 @@ private struct PaneLayers: View {
             }
 
             // In a split, ⌘T's and ⌘K's field is the stage's (SplitStage).
+            // Pass `nil` for `tab` when unpaired so switching between single
+            // tabs doesn't invalidate Omnibox's properties unnecessarily.
             if focused, !(paired && browser.fieldOverStage) {
-                Omnibox(browser: browser, over: !tab.isBlank, fitted: true, tab: tab.id, homed: !paired)
+                Omnibox(browser: browser, over: !tab.isBlank, fitted: true, tab: paired ? tab.id : nil, homed: !paired)
             }
 
             // An empty page of a pair: the field, and the tabs already open,
@@ -197,8 +211,11 @@ private struct PaneLayers: View {
             }
         }
         // Gone to another page: what the last one asked goes unanswered no
-        // longer.
-        .onChange(of: tab.committed) { _, _ in browser.dropQuestions(for: tab.id) }
+        // longer. Keyed with tab.id so reusing this slot across tab switches
+        // never drops questions for the newly focused tab.
+        .onChange(of: CommittedKey(tab: tab.id, committed: tab.committed)) { old, new in
+            if old.tab == new.tab { browser.dropQuestions(for: tab.id) }
+        }
         .animation(Motion.quick, value: browser.paneQuestions.map(\.id))
         .overlay {
             // Over the page the link is on, focused or not.
@@ -225,6 +242,11 @@ private struct PaneLayers: View {
         }
         .clipped()
     }
+}
+
+private struct CommittedKey: Equatable {
+    let tab: Tab.ID
+    let committed: URL?
 }
 
 private struct SplitDropPreview: View {

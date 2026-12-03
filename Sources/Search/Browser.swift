@@ -20,6 +20,18 @@ enum Shared {
     static let fetches = Fetches()
 }
 
+/// Lightweight observable carrying only the active tab ID of a window.
+/// Views that genuinely depend on the active tab (Stage, AddressBar.Field,
+/// Helm, ScrollReveal, Splits) observe this instead of forcing ContentView,
+/// SideBar, TabBar and LibraryStage to rebuild on every tab switch.
+@MainActor
+final class ActiveTab: ObservableObject {
+    @Published var id: Tab.ID?
+    /// Incremented when `select(_:)` is called for the already-active tab so
+    /// scroll-reveal can still bring it back into view if it drifted off-screen.
+    @Published var revealCount = 0
+}
+
 @MainActor
 final class Browser: NSObject, ObservableObject {
     private static var activeFileImports: [UUID: ImportFile.Control] = [:]
@@ -40,14 +52,26 @@ final class Browser: NSObject, ObservableObject {
     /// what is on screen never disagree.
     @Published private(set) var tabs: [Tab] = [] {
         didSet {
+            rebuildTabIndex()
             arrangeGroupedTabs()
             if !selectedTabIDs.isEmpty {
-                let valid = selectedTabIDs.intersection(Set(tabs.map(\.id)))
+                let valid = selectedTabIDs.intersection(Set(tabByID.keys))
                 if valid != selectedTabIDs { selectedTabIDs = valid }
             }
-            if let selectionAnchor, !tabs.contains(where: { $0.id == selectionAnchor }) {
+            if let selectionAnchor, tabByID[selectionAnchor] == nil {
                 self.selectionAnchor = nil
             }
+        }
+    }
+    /// O(1) lookup of a tab in `tabs` by id, kept in step with `tabs`.
+    private var tabByID: [Tab.ID: Tab] = [:]
+    private func rebuildTabIndex() {
+        var index: [Tab.ID: Tab] = [:]
+        index.reserveCapacity(tabs.count)
+        for tab in tabs { index[tab.id] = tab }
+        tabByID = index
+        if let activeID, let current = index[activeID], !current.isActive {
+            current.isActive = true
         }
     }
     /// Tabs picked with Command or Shift. The active page remains where it is.
@@ -55,10 +79,32 @@ final class Browser: NSObject, ObservableObject {
     private var selectionAnchor: Tab.ID?
     @Published private(set) var splits: [TabSplit] = [] {
         // A pair taken apart can leave a peek's tab off screen.
-        didSet { if peekTab != nil { followPeek() } }
+        didSet {
+            rebuildSplitIndex()
+            if peekTab != nil { followPeek() }
+        }
+    }
+    /// O(1) lookup of splits by member tab id, and the set of non-left members.
+    private var splitByTab: [Tab.ID: TabSplit] = [:]
+    private var pairedOffIDs: Set<Tab.ID> = []
+    private func rebuildSplitIndex() {
+        var byTab: [Tab.ID: TabSplit] = [:]
+        var off = Set<Tab.ID>()
+        for pair in splits {
+            for id in pair.tabs {
+                byTab[id] = pair
+                if id != pair.left { off.insert(id) }
+            }
+        }
+        splitByTab = byTab
+        pairedOffIDs = off
     }
     /// Named tab sections in the current space, in display order.
-    @Published var tabGroups: [TabGroup] = []
+    @Published var tabGroups: [TabGroup] = [] {
+        didSet { tabGroupIDs = Set(tabGroups.map(\.id)) }
+    }
+    /// O(1) membership check for `group(of:)`.
+    private var tabGroupIDs: Set<UUID> = []
     @Published var editingGroupID: UUID?
     /// Groups whose name Apple's model gave, renamed again as their tabs
     /// change until you name one yourself (GroupNames, Intelligence.swift).
@@ -70,7 +116,65 @@ final class Browser: NSObject, ObservableObject {
     /// TabDrag puts this one back to split with.
     private(set) var cameFrom: (id: Tab.ID?, at: TimeInterval)?
 
-    @Published var activeID: Tab.ID? {
+    /// Fine-grained observable for the active tab ID (see `ActiveTab`).
+    let selection = ActiveTab()
+    private var titleSubs: [AnyCancellable] = []
+    private var titleWork: DispatchWorkItem?
+
+    /// Syncs `window.title` with the active tab directly (without a SwiftUI
+    /// WindowTitle view being torn down and recreated on every tab switch).
+    func syncWindowTitle(now: Bool = false) {
+        titleSubs.removeAll()
+        guard let tab = active else { return }
+        tab.$title.dropFirst().sink { [weak self] _ in self?.scheduleWindowTitle() }.store(in: &titleSubs)
+        tab.$name.dropFirst().sink { [weak self] _ in self?.scheduleWindowTitle() }.store(in: &titleSubs)
+        if now {
+            titleWork?.cancel()
+            titleWork = nil
+            if let window { WindowTitle.set(tab, in: window) }
+        } else {
+            scheduleWindowTitle()
+        }
+    }
+
+    /// Coalesce invisible `window.title` updates (`titleVisibility = .hidden`)
+    /// so switching tabs doesn't pay AppKit's `_dosetTitle` + title-bar
+    /// relayout + `Lights.place` inside the tab-switch frame.
+    private func scheduleWindowTitle() {
+        titleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.titleWork = nil
+            if let tab = self.active, let window = self.window {
+                WindowTitle.set(tab, in: window)
+            }
+        }
+        titleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    /// Give the keyboard back to the active page when switching tabs with no
+    /// address field or tab edit open.
+    private func handBackFocus() {
+        guard !fieldShowing, editingTab == nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.fieldShowing, self.editingTab == nil else { return }
+            guard self.active?.page == nil, let web = self.active?.web, let window = web.window else { return }
+            if let responder = window.firstResponder as? NSView,
+               responder === web || responder.isDescendant(of: web) { return }
+            window.makeFirstResponder(web)
+        }
+    }
+
+    /// Whether a tab lives in a folded group (or nested inside one), in which
+    /// case becoming/ceasing active changes `visibleTabs(in:)` structurally.
+    private func inFoldedGroup(_ tab: Tab?) -> Bool {
+        guard prefs.usesTabGroups, let tab, let gid = group(of: tab) else { return false }
+        if tabGroups.group(gid)?.collapsed == true { return true }
+        return tabGroups.hiddenByFold(gid)
+    }
+
+    var activeID: Tab.ID? {
         didSet {
             // The tab just left is the tab just looked at. Whether a tab has
             // gone unwatched long enough to sleep is counted from here, not
@@ -80,6 +184,39 @@ final class Browser: NSObject, ObservableObject {
                 DispatchQueue.main.async { held.forEach { $0.present() } }
             }
             guard oldValue != activeID else { return }
+            let oldTab = oldValue.flatMap { tabByID[$0] }
+            let newTab = activeID.flatMap { tabByID[$0] }
+            let animatePill = !Store.testing && !Motion.reduced && oldTab != nil && newTab != nil
+            if animatePill {
+                withAnimation(Motion.glide) {
+                    if let oldTab, oldTab.isActive { oldTab.isActive = false }
+                    if let newTab, !newTab.isActive { newTab.isActive = true }
+                }
+            } else {
+                if let oldTab, oldTab.isActive { oldTab.isActive = false }
+                if let newTab, !newTab.isActive { newTab.isActive = true }
+            }
+            selection.id = activeID
+            if Front.shared.browser === self { Front.shared.scheduleCheck() }
+            syncWindowTitle()
+            handBackFocus()
+            // Notify whole-window Browser observers ONLY when something that
+            // ContentView / SideBar / TabBar structurally renders changed.
+            let oldBlank = oldTab?.isBlank ?? true
+            let newBlank = newTab?.isBlank ?? true
+            let oldFills = oldTab.map { fillsHere($0) } ?? false
+            let newFills = newTab.map { fillsHere($0) } ?? false
+            let needsWindowUpdate = oldBlank != newBlank
+                || oldFills != newFills
+                || (folded && prefs.showsLoadingLine)
+                || tabSwitcher.visible
+                || assisting != nil
+                || suggesting != nil
+                || applePairing != nil
+                || (sidePanelShown && sidePanel != nil && oldTab?.shy != newTab?.shy)
+                || inFoldedGroup(oldTab)
+                || inFoldedGroup(newTab)
+            if needsWindowUpdate { objectWillChange.send() }
             cameFrom = (oldValue, ProcessInfo.processInfo.systemUptime)
             followPeek()
             // Offered to your other devices (Handoff.swift).
@@ -106,9 +243,9 @@ final class Browser: NSObject, ObservableObject {
             guard let old = oldValue else { return }
             linkStatus.dismiss()
             linkPreview.dismiss()
-            let left = tabs.first { $0.id == old }
+            let left = oldTab
             left?.touch()
-            if prefs.splitView, let pair = splits.first(where: { $0.contains(old) }),
+            if prefs.splitView, let pair = splitByTab[old],
                activeID.map({ !pair.contains($0) }) ?? true {
                 for other in tabs where pair.others(than: old).contains(other.id) { other.touch() }
             }
@@ -120,10 +257,10 @@ final class Browser: NSObject, ObservableObject {
             // The switcher's order and pictures, most recently used first.
             // Focus moving within a pair isn't leaving it; a pair left is
             // one entry, under its first page.
-            if prefs.splitView, let pair = splits.first(where: { $0.contains(old) }) {
+            if prefs.splitView, let pair = splitByTab[old] {
                 if let id = activeID, pair.contains(id) { return }
                 tabSwitcher.cancel()
-                if let first = tabs.first(where: { $0.id == pair.left }) {
+                if let first = tabByID[pair.left] {
                     tabSwitcher.left(first, alive: Set((tabs + parkedTabs).map(\.id)))
                 }
                 return
@@ -135,14 +272,14 @@ final class Browser: NSObject, ObservableObject {
 
     var activeSplit: TabSplit? {
         guard prefs.splitView, let activeID else { return nil }
-        return splits.first { $0.contains(activeID) }
+        return splitByTab[activeID]
     }
 
     /// The pair a tab is in, while Split View is on. Turned off, pairs are
     /// kept, as groups are, and nothing acts on them until it is back on.
     func split(for tab: Tab) -> TabSplit? {
         guard prefs.splitView else { return nil }
-        return splits.first { $0.contains(tab.id) }
+        return splitByTab[tab.id]
     }
 
     /// Whether a tab has a place of its own in the row: any tab but a
@@ -155,10 +292,7 @@ final class Browser: NSObject, ObservableObject {
     /// tabs `standsInRow` turns away, all at once, for walks of the whole row
     /// that would otherwise look every tab up in every pair.
     private var pairedOff: Set<Tab.ID> {
-        guard prefs.splitView else { return [] }
-        var ids = Set<Tab.ID>()
-        for pair in splits { for id in pair.tabs where id != pair.left { ids.insert(id) } }
-        return ids
+        prefs.splitView ? pairedOffIDs : []
     }
 
     var displayedTabs: [Tab] {
@@ -498,7 +632,7 @@ final class Browser: NSObject, ObservableObject {
     /// True between the first ⌘K and letting go of ⌘.
     var cycling = false
 
-    var active: Tab? { tabs.first { $0.id == activeID } }
+    var active: Tab? { activeID.flatMap { tabByID[$0] } }
     var fieldShowing: Bool { editing || active?.isBlank ?? true }
 
     /// What Return in the field will do, which the field says with its
@@ -2711,11 +2845,11 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func cancelTabEdit() {
-        editingTab = nil
-        renamingTab = false
-        tabDraft = ""
-        tabOffers = []
-        tabPicked = nil
+        if editingTab != nil { editingTab = nil }
+        if renamingTab { renamingTab = false }
+        if !tabDraft.isEmpty { tabDraft = "" }
+        if !tabOffers.isEmpty { tabOffers = [] }
+        if tabPicked != nil { tabPicked = nil }
         tabTypedBeforeWalk = nil
     }
 
@@ -5091,11 +5225,14 @@ final class Browser: NSObject, ObservableObject {
         // a draft for the blank one it was pressed on.
         if tab.id != activeID, !summoning, let here = active, here.isBlank { here.draft = typed }
         cancelTabEdit()
-        summoning = false
-        suggesting = nil
+        if summoning { summoning = false }
+        if suggesting != nil { suggesting = nil }
         // Back on a tab with the caret still in a box, the list may come again.
         looked = nil
-        guard tab.id != activeID else { return }
+        guard tab.id != activeID else {
+            selection.revealCount &+= 1
+            return
+        }
         // The AI panel is about the page it was opened on.
         if assisting != nil { closeAssistant() }
         // An extension's panel opened for one tab goes and comes with it.
@@ -5123,8 +5260,9 @@ final class Browser: NSObject, ObservableObject {
             }
         }
         rememberSession()
-        editing = false
-        typed = tab.isBlank ? tab.draft : ""
+        if editing { editing = false }
+        let nextTyped = tab.isBlank ? tab.draft : ""
+        if typed != nextTyped { typed = nextTyped }
     }
 
     /// ⌘W closes what is in front: a peek, then a card over the page (What's
@@ -6386,7 +6524,7 @@ final class Browser: NSObject, ObservableObject {
     /// The group a tab is shown in: none for a pin, or for a group this space
     /// doesn't have, which is shown with the loose tabs rather than lost.
     func group(of tab: Tab) -> UUID? {
-        guard tab.pin == nil, let id = tab.groupID, tabGroups.contains(where: { $0.id == id }) else { return nil }
+        guard tab.pin == nil, let id = tab.groupID, tabGroupIDs.contains(id) else { return nil }
         return id
     }
 
@@ -6395,13 +6533,17 @@ final class Browser: NSObject, ObservableObject {
     var shownGroups: [(group: TabGroup, depth: Int)] { tabGroups.shown() }
 
     func tabs(in group: UUID?) -> [Tab] {
-        grouping(tabs)[group] ?? []
+        guard let group else {
+            return tabs.filter { $0.pin == nil && ($0.groupID == nil || !tabGroupIDs.contains($0.groupID!)) }
+        }
+        guard tabGroupIDs.contains(group) else { return [] }
+        return tabs.filter { $0.pin == nil && $0.groupID == group }
     }
 
     /// The loose tabs among `row`, by the group each is shown in (nil for
     /// none), in one walk of it: `group(of:)` looks through every group.
     private func grouping(_ row: [Tab]) -> [UUID?: [Tab]] {
-        let known = Set(tabGroups.map(\.id))
+        let known = tabGroupIDs
         var buckets: [UUID?: [Tab]] = [:]
         for tab in row where tab.pin == nil {
             let id = tab.groupID.flatMap { known.contains($0) ? $0 : nil }
@@ -7011,6 +7153,28 @@ final class Browser: NSObject, ObservableObject {
         editing = false
         focusRequest += 1
         announce("A tab that keeps nothing")
+    }
+
+    /// The link menu's Open Link in Private Tab: a tab of its own store, as
+    /// ⌘⇧N's is — sign-ins in memory only, nothing in History or the
+    /// session — placed where Open Link in New Tab's goes, after the page it
+    /// came from, and gone to with ⌥. In no group, as no private tab is. From
+    /// a site's own pop-up window, in the window behind it.
+    func openPrivateLink(_ url: URL, from source: Tab, foreground: Bool) {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+        let destination = tabDestination
+        let tab = Tab(shy: true)
+        destination.prepare(tab)
+        tab.opener = source.id
+        destination.tabs.insert(tab, at: destination.placeForLink(from: source))
+        if !foreground { destination.noteLink(tab, from: source) }
+        tab.go(to: url)
+        if foreground {
+            destination.leaving()
+            destination.activeID = tab.id
+            destination.editing = false
+            destination.typed = ""
+        }
     }
 
     /// ⌘D. The same page, beside itself.
@@ -9114,6 +9278,14 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
                 opener.noteBlocked(action.request.url)
                 return nil
             }
+        }
+        // The link menu's Open Link in Private Tab: no view for WebKit, whose
+        // would share this page's store, and the address in a private tab.
+        if let front = (webView as? PageView)?.takePrivate() {
+            if let url = action.request.url {
+                DispatchQueue.main.async { [weak self] in self?.openPrivateLink(url, from: opener, foreground: front) }
+            }
+            return nil
         }
         // A pop-up ad riding on the click (PopupAds.swift): stopped, kept in
         // the tab's sign, and the click left for the link's own window.

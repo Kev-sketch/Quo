@@ -1126,11 +1126,19 @@ struct BookmarkOutline: View {
 /// when ⌥⌘B opened it, the list otherwise.
 struct BookmarkDoor: View {
     @ObservedObject var browser: Browser
+    @ObservedObject private var selection: ActiveTab
     let arrowEdge: Edge
     /// At the column's foot: the list rises over the window as a card of
     /// its own (BookmarksFloat), not a popover. In the window's corner a
     /// popover's arrow had nowhere to point from but its own corner, and bent.
     var floats = false
+
+    init(browser: Browser, arrowEdge: Edge, floats: Bool = false) {
+        self.browser = browser
+        self._selection = ObservedObject(wrappedValue: browser.selection)
+        self.arrowEdge = arrowEdge
+        self.floats = floats
+    }
 
     var body: some View {
         Group {
@@ -1354,12 +1362,14 @@ struct BookmarksFloat: View {
 
 struct BookmarksDropdown: View {
     @ObservedObject var browser: Browser
+    @ObservedObject private var selection: ActiveTab
     let bookmarks: Bookmarks
 
     @State private var expanded: Set<Bookmark.ID>
 
     init(browser: Browser, bookmarks: Bookmarks) {
         self.browser = browser
+        self._selection = ObservedObject(wrappedValue: browser.selection)
         self.bookmarks = bookmarks
         _expanded = State(initialValue: Self.opening(bookmarks.roots))
     }
@@ -1734,7 +1744,16 @@ final class BookmarkMenu: NSObject, NSMenuDelegate {
         if tracking, !menu.items.contains(where: { $0.tag == Self.mark }) { fill(menu) }
     }
 
-    private var menu: NSMenu? { NSApp.mainMenu?.items.first(where: { $0.title == "Bookmarks" })?.submenu }
+    /// The Bookmarks item, as last found. Asked for at every turn of the
+    /// run loop — hundreds a second while a page scrolls — and finding it by
+    /// its title, among every menu's, each time added up to frames.
+    private weak var found: NSMenuItem?
+
+    private var menu: NSMenu? {
+        if let found, let bar = NSApp.mainMenu, found.menu === bar, found.title == "Bookmarks" { return found.submenu }
+        found = NSApp.mainMenu?.items.first(where: { $0.title == "Bookmarks" })
+        return found?.submenu
+    }
 
     /// The window in front's: its profile's bookmarks (see Profiles.swift).
     private var shown: Browser? { Browsers.front.flatMap { !$0.isPopup ? $0 : nil } ?? browser }

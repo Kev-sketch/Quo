@@ -22,7 +22,7 @@ struct PaneStageView: NSViewRepresentable {
     let focused: Tab.ID?
     let commit: (UUID, [Double]) -> Void
     let focus: (Tab) -> Void
-    let frames: ([Tab.ID: CGRect]) -> Void
+    let frames: ([CGRect]) -> Void
     let action: (PaneStage.Action) -> Void
     let hover: (Tab.ID?) -> Void
     var find: Browser? = nil
@@ -72,9 +72,11 @@ final class PaneStage: NSView {
     private var shadows: [CALayer] = []
     var onCommit: ((UUID, [Double]) -> Void)?
     var onFocus: ((Tab) -> Void)?
-    /// Where each page is, from the top left, each time that changes — never
-    /// while the divider is being dragged.
-    var onFrames: (([Tab.ID: CGRect]) -> Void)?
+    /// Where each slot is, from the top left, each time that changes — never
+    /// while the divider is being dragged. Indexed by slot (`0..<tabs.count`,
+    /// `.zero` when hidden) so switching between two single tabs keeps the
+    /// exact same frame and avoids tearing down `PaneLayers`.
+    var onFrames: (([CGRect]) -> Void)?
     /// The divider's menu.
     var onAction: ((Action) -> Void)?
     /// The page under the pointer, as it changes; nil off the stage.
@@ -215,9 +217,9 @@ final class PaneStage: NSView {
     private var watched: [ObjectIdentifier] = []
     private var queued = false
     private var monitor: Any?
-    private var told: [Tab.ID: CGRect] = [:]
-    /// Where the pages are while a divider is held (see dividerMoved).
-    private var held: [Tab.ID: CGRect] = [:]
+    private var told: [CGRect] = []
+    /// Where the slots are while a divider is held (see dividerMoved).
+    private var held: [CGRect] = []
     /// The pages whose own background is off for a resize, and when it
     /// comes back (see backPages).
     private let unbacked = NSHashTable<WKWebView>.weakObjects()
@@ -287,6 +289,21 @@ final class PaneStage: NSView {
 
     private func apply(_ tabs: [Tab], split: TabSplit?, focused: Tab.ID?) {
         let ids = tabs.map(ObjectIdentifier.init)
+        // SwiftUI often re-invokes `show` with the exact same tabs right after
+        // `PaneStage.show(now:)` has already placed and laid them out. Skip
+        // the redundant `paint()` + `needsLayout = true` pass when nothing
+        // changed and every slot already holds its current page.
+        if ids == watched && self.split == split && self.focused == focused && slots.count >= tabs.count {
+            var allFed = true
+            for index in tabs.indices {
+                let wanted = shown(index) ? page(tabs[index]) : nil
+                if index >= fed.count || fed[index] != wanted.map(ObjectIdentifier.init) {
+                    allFed = false
+                    break
+                }
+            }
+            if allFed { return }
+        }
         if ids != watched {
             watched = ids
             // A tab going from blank to a page, to sleep or to the floating
@@ -519,7 +536,11 @@ final class PaneStage: NSView {
             if let page, host.frame != page { host.frame = page }
         }
         var now: [Tab.ID: CGRect] = [:]
-        for (index, tab) in tabs.enumerated() where shown(index) { now[tab.id] = frames[index] }
+        var slotNow: [CGRect] = Array(repeating: .zero, count: tabs.count)
+        for (index, tab) in tabs.enumerated() where shown(index) {
+            now[tab.id] = frames[index]
+            slotNow[index] = frames[index]
+        }
         pageFrames = now
         if agentRing != nil, agentFrames.pages != now {
             // Told after layout, not during it.
@@ -530,11 +551,10 @@ final class PaneStage: NSView {
         }
         // While a divider is held, kept for dividerMoved, which tells
         // SwiftUI only when it draws one of the pages.
-        guard live == nil else { held = now; return }
-        if now != told {
-            told = now
-            let frames = now
-            DispatchQueue.main.async { [weak self] in self?.onFrames?(frames) }
+        guard live == nil else { held = slotNow; return }
+        if slotNow != told {
+            told = slotNow
+            DispatchQueue.main.async { [weak self] in self?.onFrames?(slotNow) }
         }
     }
 

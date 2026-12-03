@@ -30,6 +30,24 @@ enum FastPages: String, CaseIterable, Identifiable {
     }
 }
 
+extension NSWindow {
+    /// Pages drawn in a colour space with a name, Display P3, rather than
+    /// the screen's own profile.
+    ///
+    /// WebKit tags each tile of a page with its window's colour space, and
+    /// the window's is the screen's: on a MacBook Pro, its display's ICC
+    /// profile, as data. Each time a tile went on screen, Core Animation
+    /// built a colour space from that profile again, reading and checking
+    /// the whole profile: an eleventh of everything the main thread did
+    /// while pages scrolled, and frames missed for it. A named space is
+    /// looked up, not read. The colours are the same: P3 is what the
+    /// display shows, and macOS still matches it to the screen, on the
+    /// graphics card, as it did the profile.
+    func namedColorSpace() {
+        if colorSpace?.cgColorSpace?.name != CGColorSpace.displayP3 { colorSpace = .displayP3 }
+    }
+}
+
 enum FrameRate {
     /// What Settings says. `fast` follows it, and, for "on power", follows
     /// the power adapter too.

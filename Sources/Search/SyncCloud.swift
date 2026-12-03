@@ -89,6 +89,7 @@ final class SyncCloud {
         if let data = try? Data(contentsOf: SyncCloud.cacheURL),
            let kept = try? JSONDecoder().decode([String: SyncFile].self, from: data) { files = kept }
         token = try? Data(contentsOf: SyncCloud.tokenURL)
+        kept = token
     }
 
     static func recordName(scope: String, device: String) -> String { SyncRecord.name(scope: scope, device: device) }
@@ -124,6 +125,7 @@ final class SyncCloud {
                 continue
             }
             if changes.complete { files = [:] }
+            if changes.complete || !changes.changed.isEmpty || !changes.deleted.isEmpty { changed = true }
             files.merge(changes.changed) { $1 }
             for name in changes.deleted { files[name] = nil }
             token = changes.token
@@ -137,6 +139,7 @@ final class SyncCloud {
         let name = SyncCloud.recordName(scope: file.scope, device: file.device)
         try await backend.save(file, as: name)
         files[name] = file
+        changed = true
         keep()
     }
 
@@ -155,21 +158,40 @@ final class SyncCloud {
         guard !names.isEmpty else { return }
         try? await backend.delete(names)
         for name in names { files[name] = nil }
+        changed = true
         keep()
     }
 
     func forget() {
         files = [:]
         token = nil
-        try? FileManager.default.removeItem(at: SyncCloud.cacheURL)
-        try? FileManager.default.removeItem(at: SyncCloud.tokenURL)
+        changed = false
+        kept = nil
+        Disk.remove(SyncCloud.cacheURL)
+        Disk.remove(SyncCloud.tokenURL)
     }
 
+    /// Something in `files` the cache doesn't have yet.
+    private var changed = false
+    /// The token as last written, so a pass that brought nothing new writes
+    /// nothing.
+    private var kept: Data?
+
+    /// Written off the main thread, and only what changed. The cache holds
+    /// every device's records, histories and all, a few megabytes of JSON:
+    /// encoded and written on the main thread after every fetch and every
+    /// save, a pass every half minute, and each time the app came to the
+    /// front, it held the window still for a few frames each time, and wrote
+    /// gigabytes a day for nothing.
     private func keep() {
-        if let data = try? JSONEncoder().encode(files) { try? data.write(to: SyncCloud.cacheURL, options: .atomic) }
-        if let token { try? token.write(to: SyncCloud.tokenURL, options: .atomic) } else {
-            try? FileManager.default.removeItem(at: SyncCloud.tokenURL)
+        if changed {
+            changed = false
+            let snapshot = files
+            Disk.write(SyncCloud.cacheURL) { try? JSONEncoder().encode(snapshot) }
         }
+        guard token != kept else { return }
+        kept = token
+        if let token { Disk.write(SyncCloud.tokenURL) { token } } else { Disk.remove(SyncCloud.tokenURL) }
     }
 
     // MARK: - in words

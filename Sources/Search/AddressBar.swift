@@ -48,6 +48,7 @@ struct AddressBar: View {
     static let openCorner: CGFloat = 10
 
     var body: some View {
+        let _ = Bench.count("address")
         HStack(spacing: 8) {
             Helm(browser: browser, side: AddressBar.door(browser.prefs))
             // The bar turned off, with the column on the right: the row
@@ -56,11 +57,7 @@ struct AddressBar: View {
             if browser.bareRow {
                 DragStrip()
             } else {
-                if let tab = browser.active {
-                    Field(browser: browser, prefs: browser.prefs, tab: tab)
-                } else {
-                    Spacer(minLength: 0)
-                }
+                ActiveAddressField(browser: browser, selection: browser.selection)
                 ExtensionSlot(browser: browser, edge: .bottom, side: AddressBar.door(browser.prefs))
             }
         }
@@ -79,6 +76,21 @@ struct AddressBar: View {
         }
         .overlay(alignment: .bottom) {
             if !onFrame { Rectangle().fill(Palette.hairline).frame(height: 1) }
+        }
+    }
+
+    /// Observes `browser.selection` so switching tabs updates only the address
+    /// field without forcing `AddressBar` (SpaceWash, ExtensionSlot) to rebuild.
+    private struct ActiveAddressField: View {
+        let browser: Browser
+        @ObservedObject var selection: ActiveTab
+
+        var body: some View {
+            if let tab = browser.active {
+                Field(browser: browser, prefs: browser.prefs, tab: tab)
+            } else {
+                Spacer(minLength: 0)
+            }
         }
     }
 

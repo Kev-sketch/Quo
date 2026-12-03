@@ -69,6 +69,7 @@ struct SideBar: View {
     /// the rows add up to, which are kept where changing them draws nothing.
     @State private var fits = true
     @State private var room = Room()
+    @State private var scrollPort = ScrollPortBox()
     private final class Room {
         var height: CGFloat = .infinity
         var needed: CGFloat = 0
@@ -116,6 +117,7 @@ struct SideBar: View {
     /// is the same view either way, and isn't built again when the column
     /// goes to icons only or to the right.
     var body: some View {
+        let _ = Bench.count("side")
         LibraryStage(browser: browser, reveal: browser.libraryReveal, width: width, onFrame: onFrame, onDrag: onDrag) {
             column
         }
@@ -262,7 +264,6 @@ struct SideBar: View {
         }
         .animation(Motion.quick, value: landing)
         .animation(Motion.quick, value: browser.player?.id)
-        .animation(Motion.glide, value: browser.activeID)
         .animation(Motion.glide, value: browser.editingTab)
         .animation(Motion.settle, value: browser.tabs.map(\.id))
         .animation(Motion.settle, value: browser.pinnedCount)
@@ -400,21 +401,36 @@ struct SideBar: View {
                                 // and distraction-free, matching other vertical-tab browsers.
                                 // The wheel and the trackpad still scroll smoothly.
                                 ScrollView(.vertical, showsIndicators: false) {
-                                    rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                                        room.drawn = $0
-                                        refit()
-                                    }
+                                    rows
+                                        .background(ScrollPortAnchor(box: scrollPort))
+                                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                                            room.drawn = $0
+                                            refit()
+                                        }
                                 }
                                 // The tab you go to is the tab you see — ⌘1–⌘9,
                                 // ⇧⌘], a link opening beside the one on screen.
-                                .onChange(of: browser.activeID) { _, id in
+                                // Observed in a tiny child view so `SideBar`
+                                // itself does not rebuild on tab switches, and
+                                // skips scrollTo when the tab is already fully
+                                // inside the visible scroll rect.
+                                .background(SideScrollReveal(selection: browser.selection) { id in
                                     guard let id else { return }
                                     let representative = browser.activeSplit?.left ?? id
-                                    // Without the glide on a test run: a hidden
-                                    // probe's window draws no frames, and the
-                                    // scroll stopped where its first one left it.
-                                    withAnimation(Store.testing ? nil : Motion.glide) { proxy.scrollTo(representative) }
-                                }
+                                    if isRowVisible(representative) { return }
+                                    // A turn of the run loop later, as TabBar.reveal
+                                    // does, so a newly-opened tab is already in the
+                                    // ForEach before scrollTo looks up its ID.
+                                    DispatchQueue.main.async {
+                                        let current = browser.activeSplit?.left ?? browser.activeID
+                                        guard current == representative else { return }
+                                        if isRowVisible(representative) { return }
+                                        // Without the glide on a test run: a hidden
+                                        // probe's window draws no frames, and the
+                                        // scroll stopped where its first one left it.
+                                        withAnimation(Store.testing ? nil : Motion.glide) { proxy.scrollTo(representative) }
+                                    }
+                                })
                                 // A turn of the run loop later, as the row across
                                 // the top does it (TabBar.reveal): the folded
                                 // column comes out mid-animation, and asked at
@@ -648,6 +664,83 @@ struct SideBar: View {
                     interactive: interactive)
                 .modifier(RowSplitPreview(browser: browser, tab: tab, height: rowHeight, size: prefs.sideTitle))
         }
+    }
+
+    /// What a row in one of the column's lists is drawn from, outside what
+    /// it watches itself (see RowSlot): built from the same inputs as the
+    /// row (rowItem), so the two can't disagree.
+    private func rowKey(_ tab: Tab, index: Int, steps: [CGFloat], faded: Bool, inset: CGFloat = 0,
+                        pinned: Bool = false, squares: Int = 0) -> RowKey {
+        let activeID = browser.activeID
+        let pair = pinned || !prefs.splitView ? nil : browser.split(for: tab)
+        let isRep = pair?.left == tab.id
+        let pages = isRep ? (pair?.tabs.compactMap { id in browser.tabs.first { $0.id == id } } ?? []) : []
+        let paired = isRep && pages.count >= 2
+        let live = paired ? (activeID.map { pair!.contains($0) } ?? false) : tab.id == activeID
+        let editing = browser.editingTab == tab.id && (browser.renamingTab || !browser.addressBarUp)
+        return RowKey(
+            tab: ObjectIdentifier(tab), index: index, count: steps.count, faded: faded, live: live,
+            focused: paired && live ? activeID : nil, pages: pages.map(ObjectIdentifier.init),
+            icons: icons, height: rowHeight, size: prefs.sideTitle, inset: inset,
+            grouping: prefs.usesTabGroups, pinned: pinned, squares: squares, pill: pill,
+            editing: editing, selected: browser.selectedTabIDs.contains(tab.id),
+            pickedAmongOthers: browser.isPickedAmongOthers(tab),
+            peek: browser.peekFrom == tab.id ? browser.peekTab.map(ObjectIdentifier.init) : nil,
+            refusals: editing ? browser.refusals : 0,
+            putsAway: browser.putsAway(tab),
+            grouped: prefs.usesTabGroups && browser.group(of: tab) != nil)
+    }
+
+    /// Conservative visibility check for a row in the vertical ScrollView:
+    /// returns true only when we can prove the row lies completely inside the
+    /// enclosing NSScrollView's visible rect. Zero allocations on the common
+    /// ungrouped path.
+    private func isRowVisible(_ id: Tab.ID) -> Bool {
+        guard (!prefs.usesTabGroups || browser.tabGroups.isEmpty), !browser.showsPinFolderRows,
+              let scrollView = scrollPort.scrollView,
+              let doc = scrollView.documentView else { return false }
+        let visible = scrollView.documentVisibleRect
+        guard visible.height > 0 else { return false }
+        let step = rowHeight + SideBar.gap
+        var squareCount = 0
+        var listedCount = 0
+        var looseCount = 0
+        var nonBlankLoose = 0
+        var listedIndex: Int?
+        var looseIndex: Int?
+        let splitOn = prefs.splitView && !browser.splits.isEmpty
+        for tab in browser.tabs {
+            if splitOn, !browser.standsInRow(tab) { continue }
+            if tab.pin != nil {
+                if prefs.showsPinRows && tab.listed {
+                    if tab.id == id { listedIndex = listedCount }
+                    listedCount += 1
+                } else {
+                    squareCount += 1
+                }
+            } else {
+                if tab.id == id { looseIndex = looseCount }
+                looseCount += 1
+                if !tab.isBlank { nonBlankLoose += 1 }
+            }
+        }
+        let listBlock = listedCount == 0 ? 0 : CGFloat(listedCount) * step + SideBar.gap
+        let kept = squareCount + listedCount
+        let lineBlock: CGFloat = showsLine(kept: kept, listed: listedCount, loose: nonBlankLoose) ? 21 : 0
+        let expectedHeight = listBlock + lineBlock + CGFloat(looseCount) * step + rowHeight
+        guard abs(doc.bounds.height - expectedHeight) <= step * 1.5 else { return false }
+        let y: CGFloat
+        if let idx = listedIndex {
+            y = CGFloat(idx) * step
+        } else if let idx = looseIndex {
+            y = listBlock + lineBlock + CGFloat(idx) * step
+        } else {
+            return false
+        }
+        guard y + rowHeight <= doc.bounds.height + 1 else { return false }
+        let top = doc.isFlipped ? y : doc.bounds.height - y - rowHeight
+        let bottom = top + rowHeight
+        return top >= visible.minY - 1 && bottom <= visible.maxY + 1
     }
 
     /// Each row's place down the column, the gap under it included: a
@@ -945,6 +1038,8 @@ struct SideBar: View {
                 if ghost == index, let carried = crossingTab {
                     RowGhost(tab: carried, height: rowHeight, size: prefs.sideTitle)
                 }
+                RowSlot(key: rowKey(tab, index: index, steps: pinSteps, faded: crossing?.tab == tab.id,
+                                    pinned: true, squares: squares)) {
                 Group {
                     if icons {
                         IconTile(browser: browser, prefs: prefs, tab: tab,
@@ -962,6 +1057,7 @@ struct SideBar: View {
                                       land: { land(tab, $0) }, faded: crossing?.tab == tab.id) {
                         browser.moveDisplayedTab(tab, to: $0 + squares)
                     })
+                }
             }
             if let ghost, ghost >= pins.count, let carried = crossingTab {
                 RowGhost(tab: carried, height: rowHeight, size: prefs.sideTitle)
@@ -996,32 +1092,18 @@ struct SideBar: View {
             // among them would land.
             if !loose.isEmpty || ghost != nil {
                 let looseSteps = steps(loose)
-                VStack(spacing: SideBar.gap) {
-                    ForEach(Array(loose.enumerated()), id: \.element.id) { index, tab in
-                        if ghost == index, let carried = crossingTab {
-                            RowGhost(tab: carried, height: rowHeight, size: prefs.sideTitle)
+                Group {
+                    if !fits && loose.count > 40 {
+                        // Materialize only visible rows when the column scrolls
+                        // with many loose tabs so 60–300 tabs cost O(visible rows)
+                        // in SwiftUI and AppKit.
+                        LazyVStack(spacing: SideBar.gap) {
+                            looseList(loose, steps: looseSteps, ghost: ghost)
                         }
-                        rowItem(tab, tabs: browser.tabs, splits: browser.splits,
-                                activeID: browser.activeID, interactive: true, pill: pill,
-                                close: { browser.closeTab(tab) })
-                        // Positions here are among the loose rows; the pinned block
-                        // sits in front of them in the real list.
-                        .modifier(Carried(index: index, steps: looseSteps, vertical: true,
-                                          space: "rows", onDropTab: { source, point in drop(source, at: point) },
-                                          groupDestination: { source, point in destination(source, at: point) },
-                                          loose: prefs.usesTabGroups ? looseFrames : nil,
-                                          outside: { browser.dragOut(tab) }, browser: browser, tab: tab,
-                                          cross: { cross(tab, $0, from: .rows) },
-                                          land: { land(tab, $0) }, faded: crossing?.tab == tab.id) {
-                            if prefs.usesTabGroups {
-                                browser.move(tab, within: nil, to: $0)
-                            } else {
-                                browser.moveDisplayedTab(tab, to: $0 + browser.pinnedCount)
-                            }
-                        })
-                    }
-                    if let ghost, ghost >= loose.count, let carried = crossingTab {
-                        RowGhost(tab: carried, height: rowHeight, size: prefs.sideTitle)
+                    } else {
+                        VStack(spacing: SideBar.gap) {
+                            looseList(loose, steps: looseSteps, ghost: ghost)
+                        }
                     }
                 }
                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("column")) }) { [frames] in frames.loose = $0 }
@@ -1030,6 +1112,38 @@ struct SideBar: View {
         .coordinateSpace(name: "rows")
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("column")) }) { [frames] in frames.rows = $0 }
         .onPreferenceChange(GroupDropFrames.self) { groupFrames = $0 }
+    }
+
+    @ViewBuilder
+    private func looseList(_ loose: [Tab], steps looseSteps: [CGFloat], ghost: Int?) -> some View {
+        ForEach(Array(loose.enumerated()), id: \.element.id) { index, tab in
+            if ghost == index, let carried = crossingTab {
+                RowGhost(tab: carried, height: rowHeight, size: prefs.sideTitle)
+            }
+            RowSlot(key: rowKey(tab, index: index, steps: looseSteps, faded: crossing?.tab == tab.id)) {
+                rowItem(tab, tabs: browser.tabs, splits: browser.splits,
+                        activeID: browser.activeID, interactive: true, pill: pill,
+                        close: { browser.closeTab(tab) })
+                // Positions here are among the loose rows; the pinned block
+                // sits in front of them in the real list.
+                .modifier(Carried(index: index, steps: looseSteps, vertical: true,
+                                  space: "rows", onDropTab: { source, point in drop(source, at: point) },
+                                  groupDestination: { source, point in destination(source, at: point) },
+                                  loose: prefs.usesTabGroups ? looseFrames : nil,
+                                  outside: { browser.dragOut(tab) }, browser: browser, tab: tab,
+                                  cross: { cross(tab, $0, from: .rows) },
+                                  land: { land(tab, $0) }, faded: crossing?.tab == tab.id) {
+                    if prefs.usesTabGroups {
+                        browser.move(tab, within: nil, to: $0)
+                    } else {
+                        browser.moveDisplayedTab(tab, to: $0 + browser.pinnedCount)
+                    }
+                })
+            }
+        }
+        if let ghost, ghost >= loose.count, let carried = crossingTab {
+            RowGhost(tab: carried, height: rowHeight, size: prefs.sideTitle)
+        }
     }
 
     private func destination(_ tab: Tab, at point: CGPoint) -> GroupDropTarget? {
@@ -1059,6 +1173,7 @@ struct SideBar: View {
         let memberSteps = steps(members)
         return VStack(spacing: SideBar.gap) {
             ForEach(Array(members.enumerated()), id: \.element.id) { index, tab in
+                RowSlot(key: rowKey(tab, index: index, steps: memberSteps, faded: crossing?.tab == tab.id, inset: inset)) {
                 rowItem(tab, tabs: browser.tabs, splits: browser.splits,
                         activeID: browser.activeID, interactive: true, pill: pill,
                         close: { browser.closeTab(tab) })
@@ -1071,6 +1186,7 @@ struct SideBar: View {
                                       land: { land(tab, $0) }, faded: crossing?.tab == tab.id) {
                         browser.move(tab, within: group.id, to: $0)
                     })
+                }
             }
             // A pin carried over its heading goes in at the end.
             if crossing?.target == .group(group.id), let carried = crossingTab {
@@ -1403,10 +1519,12 @@ private struct PinSquare: View, Equatable {
     let browser: Browser
     @ObservedObject var prefs: Preferences
     @ObservedObject var tab: Tab
-    let live: Bool
+    private let staticLive: Bool
     let pill: Namespace.ID
     var width: CGFloat = 34
     var height: CGFloat = 34
+    private let interactive: Bool
+    private var live: Bool { interactive ? tab.isActive : staticLive }
     /// Its letter being changed.
     private let lettering: Bool
     private let selected: Bool
@@ -1420,10 +1538,11 @@ private struct PinSquare: View, Equatable {
         self.browser = browser
         self.prefs = prefs
         self.tab = tab
-        self.live = live
+        self.staticLive = live
         self.pill = pill
         self.width = width
         self.height = height
+        self.interactive = interactive
         // A copy drawn for a swipe never takes the letter's field (see SideRow).
         lettering = interactive && browser.editingPin == tab.id
         selected = browser.selectedTabIDs.contains(tab.id)
@@ -1432,7 +1551,8 @@ private struct PinSquare: View, Equatable {
     }
 
     static func == (a: PinSquare, b: PinSquare) -> Bool {
-        a.browser === b.browser && a.prefs === b.prefs && a.tab === b.tab && a.live == b.live
+        a.browser === b.browser && a.prefs === b.prefs && a.tab === b.tab && a.staticLive == b.staticLive
+            && a.interactive == b.interactive
             && a.pill == b.pill && a.width == b.width && a.height == b.height
             && a.lettering == b.lettering && a.selected == b.selected
             && a.pickedAmongOthers == b.pickedAmongOthers && a.peek === b.peek
@@ -1483,7 +1603,6 @@ private struct PinSquare: View, Equatable {
                               hovering ? greys.hover : greys.tile)
                 }
             }
-            .animation(Motion.quick, value: live)
         }
         .overlay {
             if selected {
@@ -1537,16 +1656,76 @@ private struct PinSquare: View, Equatable {
 /// the settings change (==): watching the whole Browser, every row was drawn
 /// again for anything that changed in the window. The Browser is kept for
 /// what a click on the row does.
+/// A row in one of the column's lists, with what carries it (Carried) and
+/// what it hands its row, gone over again only when its key has changed.
+/// The column is drawn again whenever the browser changes, at every switch of
+/// tab among them; each of its rows then had its carrying, its preview and
+/// its hand-offs gone over afresh, every row in the column for the two whose
+/// look had changed: a third of a switch's time with 60 tabs, against the
+/// tabs across the top (measured 2026-12-03, bench churn). A row still
+/// watches its tab, and its environment, for itself.
+private struct RowSlot<Content: View>: View, Equatable {
+    let key: RowKey
+    @ViewBuilder let content: () -> Content
+
+    static func == (a: RowSlot, b: RowSlot) -> Bool { a.key == b.key }
+
+    var body: some View { content() }
+}
+
+/// See RowSlot. Its closures are left out: they act on the same tab, and
+/// read the browser and the column as they are when called.
+private struct RowKey: Equatable {
+    let tab: ObjectIdentifier
+    let index: Int
+    let count: Int
+    let faded: Bool
+    let live: Bool
+    /// The page in front of a pair that is lit.
+    let focused: Tab.ID?
+    let pages: [ObjectIdentifier]
+    let icons: Bool
+    let height: CGFloat
+    let size: CGFloat
+    let inset: CGFloat
+    let grouping: Bool
+    let pinned: Bool
+    let squares: Int
+    let pill: Namespace.ID
+    let editing: Bool
+    let selected: Bool
+    let pickedAmongOthers: Bool
+    let peek: ObjectIdentifier?
+    let refusals: Int
+    let putsAway: Bool
+    let grouped: Bool
+}
+
+/// Lightweight child observer inside SideBar's ScrollViewReader that reacts
+/// to `selection.id` changes without forcing `SideBar.body` to rebuild.
+private struct SideScrollReveal: View {
+    @ObservedObject var selection: ActiveTab
+    let onChange: (Tab.ID?) -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: selection.id) { _, id in onChange(id) }
+            .onChange(of: selection.revealCount) { _, _ in onChange(selection.id) }
+    }
+}
+
 private struct SideRow: View, Equatable {
     @Environment(\.greys) private var greys
     @Environment(\.tabShortcutNumbers) private var shortcutNumbers
     let browser: Browser
     @ObservedObject var prefs: Preferences
     @ObservedObject var tab: Tab
-    let live: Bool
+    private let staticLive: Bool
     let pill: Namespace.ID
     let close: () -> Void
     var interactive = true
+    private var live: Bool { interactive ? tab.isActive : staticLive }
     /// Its address being typed in the row.
     private let editing: Bool
     /// Picked with ⌘ or ⇧.
@@ -1567,7 +1746,7 @@ private struct SideRow: View, Equatable {
         self.browser = browser
         self.prefs = prefs
         self.tab = tab
-        self.live = live
+        self.staticLive = live
         self.pill = pill
         self.close = close
         self.interactive = interactive
@@ -1586,7 +1765,7 @@ private struct SideRow: View, Equatable {
 
     /// The close action is left out: it closes the same tab every time.
     static func == (a: SideRow, b: SideRow) -> Bool {
-        a.browser === b.browser && a.prefs === b.prefs && a.tab === b.tab && a.live == b.live
+        a.browser === b.browser && a.prefs === b.prefs && a.tab === b.tab && a.staticLive == b.staticLive
             && a.pill == b.pill && a.interactive == b.interactive && a.editing == b.editing
             && a.selected == b.selected && a.pickedAmongOthers == b.pickedAmongOthers
             && a.peek === b.peek && a.refusals == b.refusals && a.putsAway == b.putsAway
@@ -1732,7 +1911,9 @@ private struct SideRow: View, Equatable {
         .frame(maxWidth: .infinity, alignment: .leading)
         // The title keeps its length under the pointer and fades out
         // beneath the cross, rather than being cut shorter, so its end
-        // doesn't jump on each row the pointer passes.
+        // doesn't jump on each row the pointer passes. Kept structurally
+        // stable (no `if/else` wrapper around content) so hovering never
+        // tears down and rebuilds the row's subtree.
         .mask {
             ZStack {
                 Rectangle().opacity(hovering && !editing && !status ? 0 : 1)
@@ -1748,39 +1929,34 @@ private struct SideRow: View, Equatable {
             if !editing {
                 // Drawn as ⌘T's Switch to Tab arrow is (Omnibox): the same
                 // square, glyph and wash, deeper under the pointer.
+                // Kept structurally stable (opacity toggle rather than `if hovering`)
+                // so hovering doesn't mutate DynamicContainerInfo or trigger a
+                // parent layout pass.
                 let box: CGFloat = prefs.roomyTabs ? 20 : 18
-                ZStack {
-                    if hovering {
-                        // A pinned row is unpinned, not closed, and says so
-                        // with a minus; so is a grouped tab's page put away
-                        // while it is open (closeTab).
-                        Image(systemName: unpins || (putsAway && !tab.asleep) ? "minus" : "xmark")
-                            .font(.system(size: prefs.roomyTabs ? 10.5 : 9, weight: .semibold))
-                            .foregroundStyle(onCross ? Palette.ink : Palette.muted)
-                            .frame(width: box, height: box)
-                            .background(Palette.ink.opacity(onCross ? 0.12 : 0.06),
-                                        in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .animation(Motion.quick, value: onCross)
-                            .transition(.opacity)
-                    }
-                }
-                .frame(width: box, height: box)
-                .overlay {
-                    Color.clear
-                        .frame(width: 30, height: prefs.sideRow)
-                        .contentShape(Rectangle())
-                        .onHover { onCross = $0 }
-                        .onTapGesture {
-                            guard hovering else { return }
-                            if unpins {
-                                withAnimation(Motion.glide) { browser.unpin(tab) }
-                            } else {
-                                close()
+                Image(systemName: unpins || (putsAway && !tab.asleep) ? "minus" : "xmark")
+                    .font(.system(size: prefs.roomyTabs ? 10.5 : 9, weight: .semibold))
+                    .foregroundStyle(onCross ? Palette.ink : Palette.muted)
+                    .frame(width: box, height: box)
+                    .background(Palette.ink.opacity(onCross ? 0.12 : 0.06),
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .opacity(hovering ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .overlay {
+                        Color.clear
+                            .frame(width: 30, height: prefs.sideRow)
+                            .contentShape(Rectangle())
+                            .onHover { onCross = $0 }
+                            .onTapGesture {
+                                guard hovering else { return }
+                                if unpins {
+                                    withAnimation(Motion.glide) { browser.unpin(tab) }
+                                } else {
+                                    close()
+                                }
                             }
-                        }
-                        .help(unpins ? "Unpin" : putsAway && !tab.asleep ? "Put Away" : "Close Tab")
-                }
-                .padding(.trailing, 6)
+                            .help(unpins ? "Unpin" : putsAway && !tab.asleep ? "Put Away" : "Close Tab")
+                    }
+                    .padding(.trailing, 6)
             }
         }
         .animation(Motion.quick, value: tab.loading)
@@ -1790,7 +1966,7 @@ private struct SideRow: View, Equatable {
         .animation(Motion.quick, value: peeking)
         .background {
             ZStack {
-                ground.animation(Motion.quick, value: live)
+                ground
                 // A coding agent at work in this tab: the wash and the light
                 // passing over that an AI extension's group heading has.
                 if tab.agentWorking {
@@ -1819,8 +1995,11 @@ private struct SideRow: View, Equatable {
         .modifier(OptionClick { if interactive && !editing { browser.optionClick(tab) } })
         .overlay { if interactive { MiddleClick(act: close) } }
         .onHover(perform: hover)
-        .background(TipAnchor(spot: spot))
-        .onChange(of: hovering && previews) { _, want in preview(want) }
+        .background {
+            if hovering && previews {
+                TipAnchor(spot: spot, onAttach: { TabPreview.want(tab, from: $0) })
+            }
+        }
         .onAppear { if interactive { Bench.rowAppeared(tab.id, hover: hover) } }
         .onDisappear {
             if interactive { Bench.rowDisappeared(tab.id) }
@@ -1855,9 +2034,7 @@ private struct SideRow: View, Equatable {
             ZStack(alignment: .leading) {
                 Rectangle().fill(greys.wash)
                 if prefs.showsReading {
-                    GeometryReader { geo in
-                        ReadingFill(meter: tab.meter, width: geo.size.width)
-                    }
+                    ReadingFill(meter: tab.meter)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -2189,3 +2366,4 @@ struct PinCarried: ViewModifier {
         return cells.indices.min { distance(cells[$0]) < distance(cells[$1]) } ?? from
     }
 }
+

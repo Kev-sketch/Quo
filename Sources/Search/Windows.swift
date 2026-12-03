@@ -52,18 +52,157 @@ struct WindowRecord: Codable {
 }
 
 /// The browser whose window is in front, for the menus and everything else
-/// that acts on "the" window. It passes on that browser's changes, so a menu
-/// item's state follows the window you are in.
+/// that acts on "the" window. It passes on only the changes that can affect
+/// the menu bar, coalesced once per run-loop turn, so typing, swiping,
+/// hovering and switching between ordinary tabs never rebuild AppKit's menus.
 @MainActor
 final class Front: ObservableObject {
     static let shared = Front()
     @Published private(set) var browser: Browser?
     private var relay: AnyCancellable?
+    private var lastMenu: MenuSnapshot?
+    private var checkWork: DispatchWorkItem?
 
     func set(_ browser: Browser?) {
         guard browser !== self.browser else { return }
         self.browser = browser
-        relay = browser?.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        lastMenu = browser.map(MenuSnapshot.init)
+        checkWork?.cancel()
+        checkWork = nil
+        relay = browser?.objectWillChange.sink { [weak self] _ in
+            self?.scheduleCheck()
+        }
+    }
+
+    /// Coalesce menu-visible state checks slightly so rapid tab switches don't
+    /// run `MenuSnapshot` on every single switch while still keeping menus
+    /// fresh well before any menu can be opened.
+    func scheduleCheck() {
+        checkWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.checkWork = nil
+            let now = self.browser.map(MenuSnapshot.init)
+            guard now != self.lastMenu else { return }
+            self.lastMenu = now
+            self.objectWillChange.send()
+        }
+        checkWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
+    }
+}
+
+/// Everything `SearchApp.body`'s `.commands` reads from `browser` (plus the
+/// active tab and prefs). Equal across two states => identical menu bar.
+@MainActor
+private struct MenuSnapshot: Equatable {
+    let profileID: UUID
+    let reopenTitle: String
+    let canReopen: Bool
+    let hasActive: Bool
+    let activeIsWeb: Bool
+    let activeIsBlank: Bool
+    let activeIsSettings: Bool
+    let activeIsShy: Bool
+    let activeIsBench: Bool
+    let activeCanGoBack: Bool
+    let activeCanGoForward: Bool
+    let activeDusked: Bool
+    let activePinNil: Bool
+    let activeListed: Bool
+    let canDusk: Bool
+    let duskPaused: Bool
+    let finding: Bool
+    let fullScreen: Bool
+    let folded: Bool
+    let sidePanelShown: Bool
+    let canFoldAllGroups: Bool
+    let canUnfoldAllGroups: Bool
+    let offersTidyTabs: Bool
+    let canTidyTabs: Bool
+    let activeSplitCount: Int
+    let pickedSplitNil: Bool
+    let canAddPane: Bool
+    let tabsAtLeastTwo: Bool
+    let pageKept: Bool
+    let historyRevision: Int
+    let closedCount: Int
+    let closedHead: UUID?
+    let sidebar: Bool
+    let shrinks: Bool
+    let sideIcons: Bool
+    let glyph: Glyph
+    let sitesInPanel: Bool
+    let darkensPages: Bool
+    let ai: Bool
+    let capturesPages: Bool
+    let sitesStyles: Bool
+    let actualSizeTitle: String
+    let splitView: Bool
+    let showsPinRows: Bool
+    let bookmarksBar: Bool
+    let tabLife: TabLife
+    let autocorrect: Bool
+    let inlinePredictions: Bool
+    let substitutions: Int
+
+    init(_ browser: Browser) {
+        let active = browser.active
+        let prefs = browser.prefs
+        let split = browser.activeSplit
+        profileID = browser.profileID
+        reopenTitle = browser.reopenTitle
+        canReopen = !browser.ghosts.isEmpty || Browsers.lastClosedAt != nil
+        hasActive = active != nil
+        activeIsWeb = active?.isWeb ?? false
+        activeIsBlank = active?.isBlank ?? true
+        activeIsSettings = active?.page?.kind == .settings
+        activeIsShy = active?.shy ?? false
+        activeIsBench = active?.bench ?? false
+        activeCanGoBack = active?.canGoBack ?? false
+        activeCanGoForward = active?.canGoForward ?? false
+        activeDusked = active?.dusked ?? false
+        activePinNil = active?.pin == nil
+        activeListed = active?.listed ?? false
+        canDusk = browser.canDusk
+        duskPaused = Dusk.shared.paused
+        finding = browser.finding
+        fullScreen = browser.fullScreen
+        folded = browser.folded
+        sidePanelShown = browser.sidePanelShown
+        canFoldAllGroups = !browser.tabGroups.isEmpty && browser.canFoldAllGroups
+        canUnfoldAllGroups = !browser.tabGroups.isEmpty && browser.canUnfoldAllGroups
+        offersTidyTabs = browser.offersTidyTabs
+        canTidyTabs = offersTidyTabs ? browser.canTidyTabs : false
+        activeSplitCount = split?.tabs.count ?? 0
+        pickedSplitNil = browser.pickedSplit == nil
+        canAddPane = split != nil ? browser.canAddPane : false
+        tabsAtLeastTwo = browser.tabs.count >= 2
+        pageKept = browser.pageKept
+        historyRevision = browser.history.revision
+        closedCount = browser.ghosts.count
+        closedHead = browser.ghosts.last?.id
+        sidebar = prefs.sidebar
+        shrinks = prefs.shrinks
+        sideIcons = prefs.sideIcons
+        glyph = prefs.glyph
+        sitesInPanel = prefs.sitesInPanel
+        darkensPages = prefs.darkensPages
+        ai = prefs.ai
+        capturesPages = prefs.capturesPages
+        sitesStyles = prefs.sitesStyles
+        actualSizeTitle = prefs.actualSizeTitle
+        splitView = prefs.splitView
+        showsPinRows = prefs.showsPinRows
+        bookmarksBar = prefs.bookmarksBar
+        tabLife = prefs.tabLife
+        autocorrect = prefs.autocorrect
+        inlinePredictions = prefs.inlinePredictions
+        var subBits = 0
+        for (i, kind) in Substitution.allCases.enumerated() where browser.substitutes(kind) {
+            subBits |= (1 << i)
+        }
+        substitutions = subBits
     }
 }
 
@@ -230,6 +369,7 @@ enum Browsers {
         browser.window = window
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
+        window.namedColorSpace()
         window.contentView = host
         if popup {
             window.titlebarAppearsTransparent = true

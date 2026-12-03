@@ -40,6 +40,15 @@ struct SplitDropZone: NSViewRepresentable {
         weak var tab: Tab?
         var kind: Kind = .strip
 
+        /// For a single-pane stage marker, always resolve the live active tab
+        /// even if the surrounding view did not rebuild on a tab switch.
+        @MainActor var currentTab: Tab? {
+            if kind == .stage, let browser, browser.activeSplit == nil {
+                return browser.active ?? tab
+            }
+            return tab
+        }
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
@@ -403,7 +412,7 @@ final class TabDrag: ObservableObject {
         let overOwn = markers.values.compactMap(\.view).contains { view in
             view.kind == .stage && view.browser === browser && view.window === window
                 && !view.isHiddenOrHasHiddenAncestor
-                && view.tab.map { own.contains($0.id) } == true
+                && view.currentTab.map { own.contains($0.id) } == true
                 && window.convertToScreen(view.convert(view.bounds, to: nil)).contains(point)
         }
         guard overOwn else { return }
@@ -466,8 +475,8 @@ final class TabDrag: ObservableObject {
         // (idea 1025). Its strip's marker says the hand is on the column.
         let overTabs = candidates.contains { $0.kind == .strip }
         if !overTabs, let stage = candidates.first(where: { view in
-            view.kind == .stage && view.tab.map { browser.canJoin(source, beside: $0) } == true
-        }), let page = stage.tab {
+            view.kind == .stage && view.currentTab.map { browser.canJoin(source, beside: $0) } == true
+        }), let page = stage.currentTab {
             let frame = window.convertToScreen(stage.convert(stage.bounds, to: nil))
             let band = max(TabDrag.band, frame.width * TabDrag.bandShare)
             // The side shown keeps a little more room before it lets go.

@@ -115,8 +115,12 @@ private final class HistoryLoad: @unchecked Sendable {
 
 @MainActor
 final class History: ObservableObject {
+    /// Goes up with every change to the pages: sync asks whether anything
+    /// changed since its last look without handing the whole history over.
+    private(set) var revision = 0
     private var visits: [String: Visit] = [:] {
         didSet {
+            revision &+= 1
             recentCache = nil
             guard !publishingLoad else { return }
             objectWillChange.send()

@@ -499,9 +499,14 @@ private struct MenuLine: View {
     }
 
     /// The cached icon is sixty-four points across; a menu wants sixteen.
+    /// Cached by source image identity so rebuilding a menu doesn't copy
+    /// every favicon afresh.
+    private static let sized = NSMapTable<NSImage, NSImage>.weakToStrongObjects()
     private static func small(_ icon: NSImage) -> NSImage {
+        if let cached = sized.object(forKey: icon) { return cached }
         let copy = icon.copy() as! NSImage
         copy.size = NSSize(width: 16, height: 16)
+        sized.setObject(copy, forKey: icon)
         return copy
     }
 }
@@ -536,6 +541,59 @@ private final class CursorGroundView: NSView {
     override func layout() {
         super.layout()
         window?.invalidateCursorRects(for: self)
+    }
+}
+
+/// Single-page stage when Split View is off: observes `browser.selection`
+/// directly so switching tabs never needs to rebuild `ContentView`.
+private struct ActiveSingleStage: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var selection: ActiveTab
+    let corner: CGFloat
+
+    var body: some View {
+        if let tab = browser.active {
+            Page(tab: tab, corner: corner, browser: browser)
+                .overlay { if tab.isBlank { SpaceHomeGround(browser: browser) } }
+                .overlay {
+                    if browser.prefs.showsLinks {
+                        LinkBubble(status: browser.linkStatus)
+                        LinkPreviewCard(preview: browser.linkPreview, status: browser.linkStatus)
+                    }
+                }
+                .overlay(alignment: .bottom) { ListenBar(listener: Listener.shared, tabID: tab.id) }
+                .overlay(alignment: .topTrailing) {
+                    if browser.finding {
+                        FindBar(browser: browser)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if let assistant = browser.assisting, assistant.tab == tab.id {
+                        AssistantPanel(browser: browser, assistant: assistant)
+                            .padding(.top, browser.finding ? 64 : 14)
+                            .padding(.trailing, 14)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+                .animation(Motion.settle, value: browser.assisting?.id)
+                .overlay(alignment: .topLeading) {
+                    if let asked = browser.suggesting, asked.tab == tab.id {
+                        AccountList(browser: browser, asked: asked)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(Motion.quick, value: browser.suggesting)
+                .overlay(alignment: .topLeading) {
+                    if let pairing = browser.applePairing, pairing.tab == tab.id {
+                        ApplePairingCard(browser: browser, apple: browser.applePasswords, pairing: pairing)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(Motion.quick, value: browser.applePairing)
+        } else {
+            Palette.ground
+        }
     }
 }
 
@@ -689,49 +747,8 @@ struct ContentView: View {
     private var stage: some View {
         if browser.prefs.splitView {
             SplitStage(browser: browser, corner: cards ? Metrics.cardRadius : 0, immersed: fullscreenTab?.id)
-        } else if let tab = browser.active {
-            Page(tab: tab, corner: cards ? Metrics.cardRadius : 0, browser: browser)
-                // An empty tab is the space's home (SpaceHome.swift).
-                .overlay { if tab.isBlank { SpaceHomeGround(browser: browser) } }
-                .overlay {
-                    if browser.prefs.showsLinks {
-                        LinkBubble(status: browser.linkStatus)
-                        LinkPreviewCard(preview: browser.linkPreview, status: browser.linkStatus)
-                    }
-                }
-                // The page being read aloud: pause, go on, stop (Listen.swift).
-                .overlay(alignment: .bottom) { ListenBar(listener: Listener.shared, tabID: tab.id) }
-                .overlay(alignment: .topTrailing) {
-                    if browser.finding {
-                        FindBar(browser: browser)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if let assistant = browser.assisting, assistant.tab == tab.id {
-                        AssistantPanel(browser: browser, assistant: assistant)
-                            .padding(.top, browser.finding ? 64 : 14)
-                            .padding(.trailing, 14)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                    }
-                }
-                .animation(Motion.settle, value: browser.assisting?.id)
-                .overlay(alignment: .topLeading) {
-                    if let asked = browser.suggesting, asked.tab == tab.id {
-                        AccountList(browser: browser, asked: asked)
-                            .transition(.opacity)
-                    }
-                }
-                .animation(Motion.quick, value: browser.suggesting)
-                .overlay(alignment: .topLeading) {
-                    if let pairing = browser.applePairing, pairing.tab == tab.id {
-                        ApplePairingCard(browser: browser, apple: browser.applePasswords, pairing: pairing)
-                            .transition(.opacity)
-                    }
-                }
-                .animation(Motion.quick, value: browser.applePairing)
         } else {
-            Palette.ground
+            ActiveSingleStage(browser: browser, selection: browser.selection, corner: cards ? Metrics.cardRadius : 0)
         }
     }
 
@@ -973,15 +990,15 @@ struct ContentView: View {
     }
 
     /// The window held, dressed and named for the page in front (see
-    /// WindowTitle.swift).
+    /// WindowTitle.swift). Window title updates are driven directly by
+    /// `Browser.syncWindowTitle()` rather than rebuilding a SwiftUI view
+    /// on every tab switch.
     private var windowSetup: some View {
-        ZStack {
-            WindowSetup(ready: setUp)
-            if let tab = browser.active { WindowTitle(tab: tab, window: window).id(tab.id) }
-        }
+        WindowSetup(ready: setUp)
     }
 
     var body: some View {
+        let _ = Bench.count("content")
         window_
             // The column folded away, and out again at the edge (see Fold.swift).
             .overlay(alignment: sideOnRight ? .trailing : .leading) {
@@ -1128,7 +1145,6 @@ struct ContentView: View {
                     handBack()
                 }
             }
-            .onChange(of: browser.activeID) { _, _ in handBack() }
             .animation(Motion.settle, value: browser.welcoming)
             .animation(Motion.settle, value: browser.newsShowing)
             .animation(Motion.settle, value: browser.reviewing)
@@ -1288,7 +1304,7 @@ struct ContentView: View {
     private func setUp(_ window: NSWindow) {
         held.window = window
         dress(window)
-        if let tab = browser.active { WindowTitle.set(tab, in: window) }
+        browser.syncWindowTitle(now: true)
     }
 
     private func dress(_ window: NSWindow) {
@@ -1307,6 +1323,7 @@ struct ContentView: View {
             window.orderOut(nil)
         }
         window.tabbingMode = .disallowed
+        window.namedColorSpace()
         // No picture of the window for macOS's state restoration: Search
         // brings its windows back itself, from its own files. AppKit drew
         // one a while after launch and after each change, a buffer the
