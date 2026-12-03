@@ -70,7 +70,23 @@ Search is already fast, but it still does a bunch of busywork between frames, an
 | A mouse wheel | Jumps a notch at a time | Each notch glides, and a busy moment is a pause, never a jump to catch up |
 | Extension helper in every frame | About 275 KB | About 120 KB |
 
-With 60 tabs open, a tab switch in Quo takes about a third of the time it did before the rework, in my own tests. Search wasn't measured, so I'm not putting a number on it.
+And here's what that adds up to when you switch tabs, timed the same way in both:
+
+| Switching tabs | Search 1.0.24 | Quo 1.0.11 |
+|---|---|---|
+| 60 tabs, sidebar | 41 ms | 18 ms |
+| 60 tabs, across the top | 32 ms | 12 ms |
+| 150 tabs, sidebar | 48 ms | 19 ms |
+| 150 tabs, across the top | 78 ms | 20 ms |
+| Main thread busy per switch, everything included (60 tabs, sidebar) | 167 ms | 26 ms |
+
+The first four rows are how long the main thread is stuck on one switch: the middle one of 31 switches, averaged over two runs. Anything over about 8 ms on a 120 Hz screen is a dropped frame, which is the stutter you feel. The last row is all the work the app did during the test divided by the number of switches. How it was measured, so you can check it:
+
+- **The apps:** Search 1.0.24, a clean build of its latest code ([`4d7dd88e`](https://github.com/driceroland/Search/commit/4d7dd88e)), against Quo 1.0.11. Both are release builds, signed the same way. The only change to Search is the test command that does the timing, copied from Quo.
+- **The Mac:** a MacBook Pro with an M4 Pro, on 3 December 2026.
+- **The test:** each app starts in a hidden 1400×900 window with its own fresh settings, opens 60 or 150 copies of the same long test page, visits each one once, then switches to the next tab every quarter of a second for 8 seconds (31 switches). Two runs of everything. They agreed within a few ms, except Search at 150 tabs across the top (74 and 82 ms).
+- **What's timed:** every pass of the app's main run loop, from waking up to going back to sleep, through the same bench hook Quo's own tests use. The screen's own drawing isn't counted, so the real thing is a little slower in both.
+- **What it isn't:** a test of each fix on its own. It's the two apps as a whole, so a bit of the gap could come from other differences between them.
 
 ## Your Chrome extensions
 
