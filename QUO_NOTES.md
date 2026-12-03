@@ -2,6 +2,18 @@
 
 Newest first. Each version starts with its own heading, `## 0.1.0 · 20 November 2026`, and the paragraphs under it. The first paragraph of the newest is the line under the version in Settings › About and the release's notes on GitHub; all of them are in Settings › About › What's New, above Search's own.
 
+## 1.0.11 · 3 December 2026
+
+Smoother with lots of tabs open, and Open Link in Private Tab.
+
+Switching tabs used to redraw the whole window, every row in the column included. Now only the tab you left and the one you went to change, so with 60 tabs open a switch takes about a third of the time it did. A bunch of little hiccups are gone too: the menu bar doesn't rebuild every time you switch tabs or type, pages draw straight in your display's own colours so macOS isn't re-reading its colour profile all the time, extensions check cookies a lot faster, and site icons save in the background. Sync only sends your history when something actually changed.
+
+Right-click a link and there's Open Link in Private Tab now, like Chrome's incognito option. It opens behind the page you're on, or hold Option to go straight to it. Nothing from it ends up in your history.
+
+Drag a tab near the top or bottom of the column, or either end of a full tab strip, and the list scrolls along with you.
+
+Select an address on a page and right-click, and Go to is there even when the text is a link. An email address takes you to its site, so hello@example.com gives you Go to example.com.
+
 ## 1.0.10 · 2 December 2026
 
 Smoother scrolling with a mouse wheel, especially on slower Macs.
