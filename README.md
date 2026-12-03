@@ -54,6 +54,24 @@ It runs on WebKit, the engine already inside your Mac, so there's no Chromium to
 - **Apple Intelligence, if you want it.** Shorter tab names, groups that name themselves, Writing Tools in text boxes, history you can search by meaning. Each one has its own switch.
 - **No account.** Download it and go.
 
+## Smoother than Search
+
+Search is already fast, but it still does a bunch of busywork between frames, and you feel it as little stutters, especially with lots of tabs open. Here's what Quo cut out:
+
+| | Search | Quo |
+|---|---|---|
+| Switching tabs | Every row in the sidebar re-checks itself | Only the tab you left and the one you went to |
+| The menu bar | Rebuilt on every tab switch and keystroke | Left alone unless something in it changed |
+| Pages on screen | macOS re-reads your display's colour profile for each new tile | Drawn in Display P3, what your screen shows |
+| Extension requests | Every cookie fully checked before the quick tests | Quick tests first (this alone was a fifth of the main thread with extensions on) |
+| The Bookmarks menu | Looked up on every turn of the run loop | Found once |
+| Saving site icons | On the main thread | In the background |
+| Scrolling a page | The page reports its position every frame | Ten times a second, plus once when it stops |
+| A mouse wheel | Jumps a notch at a time | Each notch glides, and a busy moment is a pause, never a jump to catch up |
+| Extension helper in every frame | About 275 KB | About 120 KB |
+
+With 60 tabs open, a tab switch in Quo takes about a third of the time it did before the rework, in my own tests. Search wasn't measured, so I'm not putting a number on it.
+
 ## Your Chrome extensions
 
 No Chromium needed (macOS 15.4 or later).
