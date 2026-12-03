@@ -216,6 +216,11 @@ final class Browser: NSObject, ObservableObject {
                 || (sidePanelShown && sidePanel != nil && oldTab?.shy != newTab?.shy)
                 || inFoldedGroup(oldTab)
                 || inFoldedGroup(newTab)
+                // A peek kept with its tab is shown only while that tab is
+                // on screen (peekInFront), and PeekLayer reads it off the
+                // window's Browser: without this, coming back to the tab
+                // left its peek hidden, and its page held (peek_stays).
+                || peekTab != nil
             if needsWindowUpdate { objectWillChange.send() }
             cameFrom = (oldValue, ProcessInfo.processInfo.systemUptime)
             followPeek()
@@ -5604,8 +5609,9 @@ final class Browser: NSObject, ObservableObject {
         // Already an empty tab in front: that is where Clear leaves you.
         guard !onScreen.isEmpty, !(onScreen.count == 1 && onScreen[0].isBlank) else { return }
         // After the others went, so it can't reuse an empty one among them.
-        // It may still reuse one of yours, in a group: that one is yours to
-        // keep, and only a tab Clear made is taken away again by the undo.
+        // Never an empty one of yours in a group either (newTab, #1151):
+        // that one stays where it is, and only a tab Clear made is taken
+        // away again by the undo.
         let had = Set(tabs.map(\.id))
         newTab()
         lastClear = (batch, activeID.flatMap { had.contains($0) ? nil : $0 })

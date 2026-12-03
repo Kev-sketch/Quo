@@ -7,7 +7,7 @@ the split suite's harness: started hidden, no window made or shown,
 everything removed afterwards. `split pick` makes the ⌘-clicks the column
 makes (Browser.extendTabSelection), `split pairPicked` is the menu item's
 action and `split start` is ⌥⌘N's. That the menu shows the item, reads
-"Open 2 Tabs in Split View" and is off with three picked is looked at by
+"Open 2 Tabs in Split View" (3, 4) and is off with five picked is looked at by
 hand on a release candidate.
 """
 import sys
@@ -83,7 +83,7 @@ def case_two(t):
 
 
 def case_one_and_three(t):
-    """one picked: as before; three picked: off, ⌥⌘N as before"""
+    """one picked: as before; three picked: a split of three; five: off, ⌥⌘N as before"""
     sv.setup(splitView=True, sidebar=True, **{"tabs.groups": False}); sv.launch()
     a = sv.page("a"); b = sv.page("b"); c = sv.page("c")
     sv.sp("select", id=a)
@@ -99,18 +99,42 @@ def case_one_and_three(t):
     new = [x for x in blanks(st) if x not in empty]
     t.ok("one picked: ⌥⌘N splits the page in front with an empty one", len(new) == 1 and [c, new[0]] in pairs(st), (pairs(st), new))
 
+    # A split holds up to four pages (TabSplit.most), so three picked is a
+    # split of three: Open 3 Tabs in Split View, or ⌥⌘N.
     sv.setup(splitView=True, sidebar=True, **{"tabs.groups": False}); sv.launch()
     a = sv.page("a"); b = sv.page("b"); c = sv.page("c"); d = sv.page("d")
     sv.sp("select", id=d)
-    empty = blanks(state())
+    st = state()
+    before = {i: web(st, i) for i in (a, b, c)}
     st = pick(a, b, c)
     t.ok("three picked: all three", sorted(st["selected"]) == sorted([a, b, c]), st["selected"])
-    t.ok("three picked: no pair on offer (the item is off)", st["pickedPair"] == [], st["pickedPair"])
+    t.ok("three picked: a split of three on offer, no pair", st["pickedSplit"] == [a, b, c] and st["pickedPair"] == [], (st["pickedSplit"], st["pickedPair"]))
     st = sv.sp("pairPicked", id=a)
-    t.ok("three picked: the menu's action does nothing", pairs(st) == [] and sorted(st["selected"]) == sorted([a, b, c]), (pairs(st), st["selected"]))
+    t.ok("three picked: the menu's action puts all three side by side", pairs(st) == [[a, b, c]], pairs(st))
+    t.ok("three picked: the selection is done with", st["selected"] == [], st["selected"])
+    t.ok("three picked: pages kept", all(web(st, i) == before[i] for i in (a, b, c)), [web(st, i) for i in (a, b, c)])
+
+    sv.setup(splitView=True, sidebar=True, **{"tabs.groups": False}); sv.launch()
+    a = sv.page("a"); b = sv.page("b"); c = sv.page("c"); d = sv.page("d")
+    sv.sp("select", id=d)
+    pick(a, b, c)
+    st = sv.sp("start")
+    t.ok("three picked: ⌥⌘N puts all three side by side", pairs(st) == [[a, b, c]], pairs(st))
+
+    # Five picked is more than a split holds: the item is off, and ⌥⌘N does
+    # what it does with nothing picked.
+    sv.setup(splitView=True, sidebar=True, **{"tabs.groups": False}); sv.launch()
+    a = sv.page("a"); b = sv.page("b"); c = sv.page("c"); d = sv.page("d"); e = sv.page("e"); f = sv.page("f")
+    sv.sp("select", id=f)
+    empty = blanks(state())
+    st = pick(a, b, c, d, e)
+    t.ok("five picked: all five", sorted(st["selected"]) == sorted([a, b, c, d, e]), st["selected"])
+    t.ok("five picked: nothing on offer (the item is off)", st["pickedSplit"] == [] and st["pickedPair"] == [], (st["pickedSplit"], st["pickedPair"]))
+    st = sv.sp("pairPicked", id=a)
+    t.ok("five picked: the menu's action does nothing", pairs(st) == [] and sorted(st["selected"]) == sorted([a, b, c, d, e]), (pairs(st), st["selected"]))
     st = sv.sp("start")
     new = [x for x in blanks(st) if x not in empty]
-    t.ok("three picked: ⌥⌘N splits the page in front, as before", len(new) == 1 and pairs(st) == [[d, new[0]]], (pairs(st), new))
+    t.ok("five picked: ⌥⌘N splits the page in front, as before", len(new) == 1 and pairs(st) == [[f, new[0]]], (pairs(st), new))
 
 
 def case_pins_private_off(t):
