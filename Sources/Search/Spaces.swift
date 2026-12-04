@@ -922,7 +922,11 @@ extension NSMenuItem {
     /// spaces' icons, the Icon menu's choices, bookmarks' site icons.
     func show(_ icon: NSImage?) {
         image = icon
+        // The x86_64 SDK has no preferredImageVisibility: an Intel menu
+        // keeps the icon it is given, without the ask (see Bench.swift).
+        #if !arch(x86_64)
         if #available(macOS 27, *) { preferredImageVisibility = icon == nil ? .automatic : .visible }
+        #endif
     }
 }
 

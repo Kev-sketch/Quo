@@ -524,7 +524,7 @@ enum ColourWheel {
         let spot = inside(point)
         var best: (at: Int, distance: Double)?
         for (at, snap) in snaps.enumerated() {
-            let distance = hypot(spot.x - snap.point.x, spot.y - snap.point.y)
+            let distance = Double(hypot(spot.x - snap.point.x, spot.y - snap.point.y))
             if distance < pull, distance < (best?.distance ?? .infinity) { best = (at, distance) }
         }
         guard let best else { return (spot, nil) }

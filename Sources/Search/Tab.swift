@@ -139,7 +139,11 @@ enum Web {
         NativePiP.allow(config.preferences)
         // Apple's Writing Tools in a page's text boxes, rewriting in place
         // as in Safari and Mail, on a Mac with Apple Intelligence.
+        // The x86_64 SDK has no writingToolsBehavior: WebKit leaves Writing
+        // Tools to Apple Intelligence, which Intel Macs lack (see Bench.swift).
+        #if !arch(x86_64)
         if #available(macOS 15.0, *) { config.writingToolsBehavior = (Store.settings.object(forKey: "pages.writingTools") as? Bool ?? true) ? .complete : .none }
+        #endif
         return config
     }
 
