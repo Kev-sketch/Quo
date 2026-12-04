@@ -156,7 +156,24 @@ enum SettingsIndex {
 
     // MARK: - rows
 
-    static let items: [SettingsItem] = ([
+    /// Each section is its own literal. One 183-row literal exhausts the
+    /// x86_64 type-checker's budget: the runner stops answering mid-check.
+    /// Same rows, same order, joined here (see RowFade in Side.swift).
+    static let items: [SettingsItem] = (
+        [
+            generalRows,
+            appearanceRows,
+            tabsRows,
+            browsingRows,
+            spacesRows,
+            passwordsRows,
+            privacyRows,
+            keyboardRows,
+            aboutRows,
+        ].flatMap { $0 }
+    ).filter(offered)
+
+    private static let generalRows: [SettingsItem] = [
         // General
         .init(id: "general.default", group: "browser", icon: "link.badge.plus",
               title: "Open links from other apps", detail: "Make \(Store.name) the browser Mail, Slack and the rest send links to",
@@ -200,7 +217,9 @@ enum SettingsIndex {
               title: "Open Downloads", detail: "From its button, ⇧⌘J and History › Downloads",
               more: "In a tab, as the side panel's card floating by the downloads button, or in the side panel beside the page.",
               keys: ["downloads.open"], words: ["downloads window", "popover", "side panel"]),
+    ]
 
+    private static let appearanceRows: [SettingsItem] = [
         // Appearance
         .init(id: "look", group: "theme", icon: "circle.lefthalf.filled",
               title: "Appearance", detail: "Light, dark, or whatever the Mac is doing. Pages follow it too",
@@ -300,7 +319,9 @@ enum SettingsIndex {
               title: "Reduce animations", detail: "Switching tabs, spaces and panels happens at once, without sliding or fading",
               more: "For \(Store.name) alone, whatever Reduce Motion in System Settings says. The tab ⌘1–⌘9 picks is lit at once, and the page shows at once.",
               keys: [Motion.instantKey], words: ["animations", "motion", "instant", "faster", "reduce motion", "transitions"]),
+    ]
 
+    private static let tabsRows: [SettingsItem] = [
         // Tabs
         .init(id: "tabs.newPlace", group: "newtabs", icon: "arrow.right.to.line",
               title: "New tab position", detail: "Where a link or ⌘T's new tab goes in the row",
@@ -356,7 +377,9 @@ enum SettingsIndex {
               title: "Same tabs in every window", detail: "Each window lists the same open tabs in a space, as it lists the same pins",
               more: "A tab opened, closed, moved, grouped or renamed in one window is so in the others. Each window shows the page on its own, so the same tab can be open in two windows at once. Private tabs stay in their window, and closing a window leaves its tabs in the others.",
               keys: ["tabs.mirror"], words: ["mirror", "arc", "sync tabs", "shared tabs", "every window", "all windows", "same tabs", "windows"]),
+    ]
 
+    private static let browsingRows: [SettingsItem] = [
         // Browsing
         .init(id: "search.engine", group: "search", icon: "magnifyingglass",
               title: "Search with", detail: "Where words that aren't an address go",
@@ -455,7 +478,9 @@ enum SettingsIndex {
               title: "Pages at 120 Hz", detail: "Smoother scrolling on screens that can. On power spares the battery",
               more: "Animations and scrolling in pages at up to 120 frames a second, instead of 60 as in Safari.",
               keys: ["pages.120.mode", "pages.120"], words: ["promotion", "frame rate", "fps", "smooth", "120"]),
+    ]
 
+    private static let spacesRows: [SettingsItem] = [
         // Spaces & Pins
         .init(id: "arc.setup", group: "arc", icon: "wand.and.stars",
               title: "Set Up Like Arc", detail: "Tabs on the left, spaces, pinned rows and pins that keep their site",
@@ -535,7 +560,9 @@ enum SettingsIndex {
         .init(id: "start.fresh", group: "opening", icon: "sunrise",
               title: "Start with a fresh window", detail: "Pins, groups and named tabs come back; last time's others don't",
               keys: [Preferences.freshKey], words: ["restore", "session", "startup"]),
+    ]
 
+    private static let passwordsRows: [SettingsItem] = [
         // Passwords
         .init(id: "passwords.open", group: "passwords", icon: "key.viewfinder",
               title: "Your passwords", detail: "In the macOS keychain, shown with Touch ID", words: ["keychain"]),
@@ -567,7 +594,9 @@ enum SettingsIndex {
         .init(id: "cards.list", group: "forms", icon: "creditcard",
               title: "Your cards", detail: "Kept on this Mac only",
               words: ["add card", "credit card", "remove card", "cards"], kind: .wide, parent: "cards.fill"),
+    ]
 
+    private static let privacyRows: [SettingsItem] = [
         // Privacy
         .init(id: "shield", group: "blocking", icon: "shield.lefthalf.filled",
               title: "Block ads and trackers", detail: "Third parties whose only job is to watch, and YouTube's ads",
@@ -611,7 +640,9 @@ enum SettingsIndex {
               title: "Cookies and sign-ins", detail: "Signs you out of every site", words: ["cookies", "sign out"]),
         .init(id: "clear.cache", group: "clear", icon: "internaldrive",
               title: "Cache", detail: "Only what was fetched to draw pages", words: ["clear cache", "empty caches", "cache storage"]),
+    ]
 
+    private static let keyboardRows: [SettingsItem] = [
         // Keyboard & Mouse
         .init(id: "links.peek", group: "mouse", icon: "eye",
               title: "Peek at a link", detail: "Its page opens in a panel over the one you're reading",
@@ -650,7 +681,9 @@ enum SettingsIndex {
               title: "Open in a small window", detail: "Return opens the page in a small window over the app you're in, not in \(Store.name)'s window",
               more: "As links from other apps can (Settings › General): a small window with the page and Open in \(Store.name), to read and close or to keep. A page already open in a tab, picked from the list, still goes to its tab.",
               keys: ["launcher.little"], words: ["little arc", "little window", "small window", "quick look", "option command n"], parent: "launcher.on"),
+    ]
 
+    private static let aboutRows: [SettingsItem] = [
         // About
         .init(id: "updates.version", group: "updates", icon: "arrow.down.app",
               title: "Updates", detail: "Checked every hour on its own", words: ["version", "update"]),
@@ -726,7 +759,7 @@ enum SettingsIndex {
         .init(id: "note.flick", group: "video", icon: "hand.raised.fingers.spread",
               title: "Flick the floating video to a corner", detail: "Always there: two fingers send it to the corner they point at",
               keys: ["float.flicks"], words: ["flick", "corner"], kind: .note, findOnly: true),
-    ] as [SettingsItem]).filter(offered)
+    ]
 
     /// Rows for a feature this Mac's WebKit doesn't have aren't listed at
     /// all, on the page or in the find field (see Privacy.swift).

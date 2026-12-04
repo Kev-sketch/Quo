@@ -9,7 +9,7 @@ on:
 jobs:
   test-build:
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -19,7 +19,18 @@ jobs:
           uname -m
           xcrun swift --version
 
+      - name: Build Intel (diagnostic)
+        timeout-minutes: 30
+        run: |
+          ( while :; do date -u +%H:%M:%S; sysctl -n vm.swapusage; ps -Ao pid,rss,comm | sort -k2 -rn | head -4; sleep 20; done ) > /tmp/mem.log 2>&1 &
+          SAMPLER=$!
+          trap 'kill $SAMPLER 2>/dev/null' EXIT
+          swift build --arch x86_64 -v
+          kill $SAMPLER 2>/dev/null
+          tail -40 /tmp/mem.log
+
       - name: Unit tests
+        timeout-minutes: 30
         run: swift test --arch x86_64
 
       - name: Extension source tests
