@@ -1713,6 +1713,25 @@ private struct SideScrollReveal: View {
     }
 }
 
+private struct RowFade: View {
+    // A view of its own, rather than the mask inline in the row's chain: the
+    // whole row plus this mask in one expression exhausts the type-checker's
+    // budget on x86_64. Same drawing, a much smaller expression to solve.
+    let hidden: Bool
+
+    var body: some View {
+        ZStack {
+            Rectangle().opacity(hidden ? 0 : 1)
+            HStack(spacing: 0) {
+                Rectangle()
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 16)
+                Color.clear.frame(width: 26)
+            }
+        }
+    }
+}
+
 private struct SideRow: View, Equatable {
     @Environment(\.greys) private var greys
     @Environment(\.tabShortcutNumbers) private var shortcutNumbers
@@ -1912,17 +1931,7 @@ private struct SideRow: View, Equatable {
         // doesn't jump on each row the pointer passes. Kept structurally
         // stable (no `if/else` wrapper around content) so hovering never
         // tears down and rebuilds the row's subtree.
-        .mask {
-            ZStack {
-                Rectangle().opacity(hovering && !editing && !status ? 0 : 1)
-                HStack(spacing: 0) {
-                    Rectangle()
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: 16)
-                    Color.clear.frame(width: 26)
-                }
-            }
-        }
+        .mask { RowFade(hidden: hovering && !editing && !status) }
         .overlay(alignment: .trailing) {
             if !editing {
                 // Drawn as ⌘T's Switch to Tab arrow is (Omnibox): the same
