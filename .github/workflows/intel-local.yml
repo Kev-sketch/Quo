@@ -1,0 +1,45 @@
+name: intel-local
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/intel-local
+
+jobs:
+  test-build:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          uname -m
+          xcrun swift --version
+
+      - name: Unit tests
+        run: swift test --arch x86_64
+
+      - name: Extension source tests
+        run: |
+          python3 Tests/extension_installed_reason.py
+          ./Tests/run-extension-files-tests.sh
+
+      - name: Build Intel app
+        run: SEARCH_ARCH=x86_64 SEARCH_BUILD="${{ github.run_number }}" ./quo.sh
+
+      - name: Verify app
+        run: |
+          test "$(lipo -archs build/intel/Quo.app/Contents/MacOS/Quo)" = x86_64
+          codesign --verify --deep --strict build/intel/Quo.app
+          plutil -lint build/intel/Quo.app/Contents/Info.plist
+          ditto -c -k --keepParent build/intel/Quo.app build/intel/Quo-macos26-intel.zip
+          shasum -a 256 build/intel/Quo-macos26-intel.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quo-macos26-intel
+          path: build/intel/Quo-macos26-intel.zip
+          retention-days: 14
