@@ -3295,8 +3295,15 @@ final class Bench {
             web.window?.makeFirstResponder(web)
             func flat(_ items: [NSMenuItem]) -> [NSMenuItem] { items.flatMap { [$0] + flat($0.submenu?.items ?? []) } }
             let items = flat(NSMenuItem.writingToolsItems).filter { !$0.isSeparatorItem && $0.action != nil }
+            // The x86_64 SDK has no writingToolsBehavior on a configuration:
+            // Writing Tools is Apple Intelligence, which Intel Macs lack.
+            #if arch(x86_64)
+            let behavior = -1
+            #else
+            let behavior = web.configuration.writingToolsBehavior.rawValue
+            #endif
             answer([
-                "behavior": web.configuration.writingToolsBehavior.rawValue,
+                "behavior": behavior,
                 "items": items.map { item -> [String: Any] in
                     let action = item.action!
                     // Asked of the page itself: a hidden test window is never
