@@ -9,7 +9,7 @@ on:
 jobs:
   test-build:
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
@@ -18,21 +18,16 @@ jobs:
           sw_vers
           uname -m
           xcrun swift --version
+          sysctl -n hw.ncpu hw.memsize
 
       - name: Build Intel
         timeout-minutes: 30
         run: swift build --arch x86_64
 
-      - name: Unit tests
-        timeout-minutes: 30
-        run: swift test --arch x86_64
-
-      - name: Extension source tests
-        run: |
-          python3 Tests/extension_installed_reason.py
-          ./Tests/run-extension-files-tests.sh
-
+      # The app and its proof come before the tests: the tests are the slower,
+      # window-server-bound half, and the artifact must not wait on them.
       - name: Build Intel app
+        timeout-minutes: 30
         run: SEARCH_ARCH=x86_64 SEARCH_BUILD="${{ github.run_number }}" ./quo.sh
 
       - name: Verify app
@@ -48,3 +43,35 @@ jobs:
           name: Quo-macos26-intel
           path: build/intel/Quo-macos26-intel.zip
           retention-days: 14
+
+      - name: Unit tests
+        timeout-minutes: 50
+        run: swift test --arch x86_64
+
+      # Which suites fail alone, and which only fail among 1998 others: the
+      # difference between a harness that leaks state and a layout that differs
+      # from the Mac the tests were written on.
+      - name: Isolated UI suites (diagnostic)
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          status=0
+          for s in BookmarkFolderMemoryTests DownloadsOpeningTests ExtensionPopupSizingTests \
+                   FloatUnseenTests GoToSelectionTests LongListDragTests OptionClickTests \
+                   PairSeparateTests PinDragTests PinStuckTests PopupGestureRelayTests \
+                   RowCarryTests SidePanelPrivacyTests SidebarPressTests; do
+            if swift test --skip-build --filter "^SearchTests\.$s/" > "/tmp/$s.log" 2>&1; then
+              echo "PASS alone: $s"
+            else
+              echo "FAIL alone: $s"
+              status=1
+              grep -E "error: -\[" "/tmp/$s.log" | head -3
+            fi
+          done
+          exit $status
+
+      - name: Extension source tests
+        run: |
+          python3 Tests/extension_installed_reason.py
+          ./Tests/run-extension-files-tests.sh
