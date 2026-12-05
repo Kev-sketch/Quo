@@ -44,48 +44,61 @@ jobs:
           path: build/intel/Quo-macos26-intel.zip
           retention-days: 14
 
-      - name: Unit tests
-        timeout-minutes: 25
-        run: swift test --arch x86_64
-
-      # Two answers, one per class, each bounded: does it pass on its own (the
-      # harness leaks state), does it fail on its own (the layout differs from
-      # the Mac the tests were written on), or does it never return (a nested
-      # AppKit loop the runner cannot dismiss). Classes are killed and started
-      # one at a time, orphaned runners first: SwiftPM takes a lock on .build,
-      # and the processes the timed-out step left behind held it for 25 minutes
-      # without printing a line.
+      # Answers before the full suite, because the suite hangs: does each
+      # failing class pass alone (state leaking between classes), fail alone
+      # (the layout differs from the Mac these were written on), or never
+      # return. SidebarPressTests hangs on its own, so its cases go one at a
+      # time too, which is the only way to read the name of the case that
+      # never came back. Every run is bounded; orphans are cleared first
+      # because SwiftPM locks .build and the leftovers of a killed run hold it.
       - name: Test classes one at a time (diagnostic)
-        if: failure()
         continue-on-error: true
-        timeout-minutes: 35
+        timeout-minutes: 45
         run: |
           pkill -9 -f 'xctest|swift-package|swift-test' || true
           python3 - <<'PY'
           import subprocess
-          classes = """SidebarPressTests SidePanelPrivacyTests RowCarryTests PopupGestureRelayTests
+
+          def run(pattern, limit, label):
+              cmd = ["swift", "test", "--skip-build", "--arch", "x86_64", "--filter", pattern]
+              try:
+                  done = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
+              except subprocess.TimeoutExpired as hung:
+                  print("HANG " + label, flush=True)
+                  out = hung.stdout if isinstance(hung.stdout, str) else ""
+                  seen = [l.strip()[:150] for l in out.splitlines() if "Test Case" in l]
+                  if seen:
+                      print("    last flushed: " + seen[-1], flush=True)
+                  return
+              out = (done.stdout or "") + (done.stderr or "")
+              bad = [l.strip()[:150] for l in out.splitlines() if "error: -[" in l]
+              print(("PASS " if done.returncode == 0 else "FAIL ") + label, flush=True)
+              for line in bad[:2]:
+                  print("    " + line, flush=True)
+
+          classes = """SidePanelPrivacyTests RowCarryTests PopupGestureRelayTests
           PinStuckTests PinDragTests PairSeparateTests OptionClickTests LongListDragTests
           GoToSelectionTests FloatUnseenTests ExtensionPopupSizingTests DownloadsOpeningTests
           BookmarkFolderMemoryTests""".split()
           for name in classes:
-              cmd = ["swift", "test", "--skip-build", "--arch", "x86_64",
-                     "--filter", f"^SearchTests\\.{name}/"]
-              try:
-                  run = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-              except subprocess.TimeoutExpired as hung:
-                  blob = (hung.stdout or "") + (hung.stderr or "")
-                  if isinstance(blob, bytes):
-                      blob = blob.decode("utf-8", "replace")
-                  cases = [l.strip()[:180] for l in blob.splitlines() if "Test Case" in l]
-                  print(f"HANG {name}", flush=True)
-                  print("    last: " + (cases[-1] if cases else "no test case reported"), flush=True)
-                  continue
-              out = run.stdout + run.stderr
-              bad = [l.strip()[:180] for l in out.splitlines() if "error: -[" in l]
-              print(("PASS " if run.returncode == 0 else "FAIL ") + name, flush=True)
-              for line in bad[:2]:
-                  print("    " + line, flush=True)
+              run(f"^SearchTests\\.{name}/", 120, name)
+
+          cases = """testEachSplitHalfFocusesOnPressWithoutEditingOnRelease
+          testEditedRowTakesTheKeys testOtherButtonsDoNotSelectOnPress testPinDragStillReorders
+          testPinSelectsOnPressAndStillDoubleClicks testPressOnTheCrossLeavesTheRowAlone
+          testPressThenDragStillReordersWithoutEditing testRenameFieldKeepsItsClicks
+          testRowLeftPickedAloneSelectsOnPressAgain testRowsAndPinsMoveWhileTheButtonIsDown
+          testSelectsOnPressWithoutEditingOnRelease testSiblingControlsDoNotSelectTheRow
+          testSmallPointerMovementDoesNotTurnSelectionIntoEditing
+          testSplitPaddingClickAfterEarlierSelectionIsNotSuppressed
+          testStripPillPressThenDragStillReorders testStripPillStillSelectsOnClick""".split()
+          for case in cases:
+              run(f"^SearchTests\\.SidebarPressTests/{case}$", 75, "SidebarPressTests/" + case)
           PY
+
+      - name: Unit tests
+        timeout-minutes: 25
+        run: swift test --arch x86_64
 
       - name: Extension source tests
         run: |
