@@ -45,31 +45,47 @@ jobs:
           retention-days: 14
 
       - name: Unit tests
-        timeout-minutes: 50
+        timeout-minutes: 25
         run: swift test --arch x86_64
 
-      # Which suites fail alone, and which only fail among 1998 others: the
-      # difference between a harness that leaks state and a layout that differs
-      # from the Mac the tests were written on.
-      - name: Isolated UI suites (diagnostic)
+      # Two answers, one per class, each bounded: does it pass on its own (the
+      # harness leaks state), does it fail on its own (the layout differs from
+      # the Mac the tests were written on), or does it never return (a nested
+      # AppKit loop the runner cannot dismiss). Classes are killed and started
+      # one at a time, orphaned runners first: SwiftPM takes a lock on .build,
+      # and the processes the timed-out step left behind held it for 25 minutes
+      # without printing a line.
+      - name: Test classes one at a time (diagnostic)
         if: failure()
         continue-on-error: true
-        timeout-minutes: 25
+        timeout-minutes: 35
         run: |
-          status=0
-          for s in BookmarkFolderMemoryTests DownloadsOpeningTests ExtensionPopupSizingTests \
-                   FloatUnseenTests GoToSelectionTests LongListDragTests OptionClickTests \
-                   PairSeparateTests PinDragTests PinStuckTests PopupGestureRelayTests \
-                   RowCarryTests SidePanelPrivacyTests SidebarPressTests; do
-            if swift test --skip-build --filter "^SearchTests\.$s/" > "/tmp/$s.log" 2>&1; then
-              echo "PASS alone: $s"
-            else
-              echo "FAIL alone: $s"
-              status=1
-              grep -E "error: -\[" "/tmp/$s.log" | head -3
-            fi
-          done
-          exit $status
+          pkill -9 -f 'xctest|swift-package|swift-test' || true
+          python3 - <<'PY'
+          import subprocess
+          classes = """SidebarPressTests SidePanelPrivacyTests RowCarryTests PopupGestureRelayTests
+          PinStuckTests PinDragTests PairSeparateTests OptionClickTests LongListDragTests
+          GoToSelectionTests FloatUnseenTests ExtensionPopupSizingTests DownloadsOpeningTests
+          BookmarkFolderMemoryTests""".split()
+          for name in classes:
+              cmd = ["swift", "test", "--skip-build", "--arch", "x86_64",
+                     "--filter", f"^SearchTests\\.{name}/"]
+              try:
+                  run = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+              except subprocess.TimeoutExpired as hung:
+                  blob = (hung.stdout or "") + (hung.stderr or "")
+                  if isinstance(blob, bytes):
+                      blob = blob.decode("utf-8", "replace")
+                  cases = [l.strip()[:180] for l in blob.splitlines() if "Test Case" in l]
+                  print(f"HANG {name}", flush=True)
+                  print("    last: " + (cases[-1] if cases else "no test case reported"), flush=True)
+                  continue
+              out = run.stdout + run.stderr
+              bad = [l.strip()[:180] for l in out.splitlines() if "error: -[" in l]
+              print(("PASS " if run.returncode == 0 else "FAIL ") + name, flush=True)
+              for line in bad[:2]:
+                  print("    " + line, flush=True)
+          PY
 
       - name: Extension source tests
         run: |
