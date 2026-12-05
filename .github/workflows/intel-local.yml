@@ -24,26 +24,6 @@ jobs:
         timeout-minutes: 30
         run: swift build --arch x86_64
 
-      # The app and its proof come before the tests: the tests are the slower,
-      # window-server-bound half, and the artifact must not wait on them.
-      - name: Build Intel app
-        timeout-minutes: 30
-        run: SEARCH_ARCH=x86_64 SEARCH_BUILD="${{ github.run_number }}" ./quo.sh
-
-      - name: Verify app
-        run: |
-          test "$(lipo -archs build/intel/Quo.app/Contents/MacOS/Quo)" = x86_64
-          codesign --verify --deep --strict build/intel/Quo.app
-          plutil -lint build/intel/Quo.app/Contents/Info.plist
-          ditto -c -k --keepParent build/intel/Quo.app build/intel/Quo-macos26-intel.zip
-          shasum -a 256 build/intel/Quo-macos26-intel.zip
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Quo-macos26-intel
-          path: build/intel/Quo-macos26-intel.zip
-          retention-days: 14
-
       # Answers before the full suite, because the suite hangs: does each
       # failing class pass alone (state leaking between classes), fail alone
       # (the layout differs from the Mac these were written on), or never
@@ -73,7 +53,10 @@ jobs:
               out = (done.stdout or "") + (done.stderr or "")
               bad = [l.strip()[:150] for l in out.splitlines() if "error: -[" in l]
               print(("PASS " if done.returncode == 0 else "FAIL ") + label, flush=True)
-              for line in bad[:2]:
+              if not bad:
+                  # No assertion failed, so the run itself did not start: say why.
+                  bad = [l.strip()[:150] for l in out.splitlines() if l.strip()][-3:]
+              for line in bad[:3]:
                   print("    " + line, flush=True)
 
           classes = """SidePanelPrivacyTests RowCarryTests PopupGestureRelayTests
@@ -95,6 +78,26 @@ jobs:
           for case in cases:
               run(f"^SearchTests\\.SidebarPressTests/{case}$", 75, "SidebarPressTests/" + case)
           PY
+
+      # The app and its proof come before the tests: the tests are the slower,
+      # window-server-bound half, and the artifact must not wait on them.
+      - name: Build Intel app
+        timeout-minutes: 30
+        run: SEARCH_ARCH=x86_64 SEARCH_BUILD="${{ github.run_number }}" ./quo.sh
+
+      - name: Verify app
+        run: |
+          test "$(lipo -archs build/intel/Quo.app/Contents/MacOS/Quo)" = x86_64
+          codesign --verify --deep --strict build/intel/Quo.app
+          plutil -lint build/intel/Quo.app/Contents/Info.plist
+          ditto -c -k --keepParent build/intel/Quo.app build/intel/Quo-macos26-intel.zip
+          shasum -a 256 build/intel/Quo-macos26-intel.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quo-macos26-intel
+          path: build/intel/Quo-macos26-intel.zip
+          retention-days: 14
 
       - name: Unit tests
         timeout-minutes: 25
