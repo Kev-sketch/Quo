@@ -20,9 +20,12 @@ jobs:
           xcrun swift --version
           sysctl -n hw.ncpu hw.memsize
 
+      # --build-tests, or the test bundle never exists: the diagnostic's
+      # --skip-build then fails in a second with "SearchPackageTests.xctest
+      # doesn't exist", which reads like a failing class and is not one.
       - name: Build Intel
-        timeout-minutes: 30
-        run: swift build --arch x86_64
+        timeout-minutes: 40
+        run: swift build --build-tests --arch x86_64
 
       # Answers before the full suite, because the suite hangs: does each
       # failing class pass alone (state leaking between classes), fail alone
